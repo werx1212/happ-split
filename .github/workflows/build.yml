@@ -19,7 +19,7 @@ jobs:
       - name: Тесты логики
         run: python3 -m unittest discover -s linux/tests -v
       - name: Правила nft в изолированной сети
-        run: sudo apt-get install -y nftables && sudo python3 linux/tests/netns_rules.py
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends nftables && sudo python3 linux/tests/netns_rules.py
       - name: Пакет .deb и архив
         run: |
           VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || VER="0.0.0~dev${GITHUB_RUN_NUMBER}"
@@ -28,8 +28,8 @@ jobs:
           dpkg-deb -I dist/*.deb
       - name: Установка пакета (проверка)
         run: |
-          sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7
-          sudo apt-get install -y ./dist/*.deb
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
           test -x /usr/local/lib/happsplit/helper.py
           sudo apt-get remove -y happsplit
       - uses: actions/upload-artifact@v4
