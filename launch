@@ -1,0 +1,8 @@
+#!/bin/bash
+# happsplit launch: запускает приложение с нужной группой (vpndirect / vpnforce / vpnonly / vpnautoks)
+orig="$1"; real="$2"; shift 2
+grp=$(/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig" 2>/dev/null)
+if [ -n "$grp" ] && [ "$(id -gn)" != "$grp" ]; then
+    exec sg "$grp" -c "exec $(printf '%q ' "$real" "$@")"
+fi
+exec "$real" "$@"

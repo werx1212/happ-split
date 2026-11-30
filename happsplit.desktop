@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Happ Split
+Comment=Раздельное туннелирование для Happ
+Exec=/usr/bin/python3 /usr/local/lib/happsplit/gui.py
+Icon=network-vpn
+Categories=Network;Settings;
+Terminal=false

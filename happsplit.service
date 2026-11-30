@@ -1,0 +1,7 @@
+[Unit]
+Description=Happ Split: применить правила раздельного туннелирования
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py refresh
