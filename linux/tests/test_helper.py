@@ -37,6 +37,20 @@ class HelperTest(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "launch")) as f:
             self.assertNotIn("printf '%q", f.read())
 
+    def test_launch_flatpak(self):
+        """Под другой группой flatpak запускается без портала документов (иначе bwrap падает)."""
+        import subprocess
+        import tempfile
+        src = open(os.path.join(os.path.dirname(__file__), "..", "launch")).read()
+        src = src.replace('/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig"', "echo vpnforce")
+        src = src.replace('exec sg "$grp" -c "$cmd"', 'echo "$cmd"; exit')
+        with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+            f.write(src)
+        out = subprocess.run(["bash", f.name, "desktop:x", "/usr/bin/flatpak", "run", "org.x.App", "a'b"],
+                             capture_output=True, text=True).stdout.strip()
+        os.unlink(f.name)
+        self.assertEqual(out, "exec '/usr/bin/flatpak' 'run' '--no-documents-portal' 'org.x.App' 'a'\\''b'")
+
 
 if __name__ == "__main__":
     unittest.main()

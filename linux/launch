@@ -1,13 +1,20 @@
 #!/bin/bash
 # happsplit launch: запускает приложение с нужной группой (vpndirect / vpnforce / vpnonly / vpnautoks)
 orig="$1"; real="$2"; shift 2
+args=("$@")
 grp=$(/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig" 2>/dev/null)
 if [ -n "$grp" ] && [ "$(id -gn)" != "$grp" ]; then
+    # Flatpak: FUSE-папка порталов документов (/run/user/UID/doc) пускает только процессы
+    # с основной группой пользователя, а у нас она другая — bwrap падает и приложение не открывается.
+    # Без портала документов приложение работает (файлы из домашней папки доступны как обычно).
+    if [ "$(basename "$real")" = flatpak ] && [ "${args[0]}" = run ]; then
+        args=(run --no-documents-portal "${args[@]:1}")
+    fi
     # sg выполняет команду через /bin/sh (dash), поэтому кавычки в стиле POSIX, а не printf %q
     cmd="exec"
-    for a in "$real" "$@"; do
+    for a in "$real" "${args[@]}"; do
         cmd+=" '${a//\'/\'\\\'\'}'"
     done
     exec sg "$grp" -c "$cmd"
 fi
-exec "$real" "$@"
+exec "$real" "${args[@]}"
