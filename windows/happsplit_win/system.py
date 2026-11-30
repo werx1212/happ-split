@@ -15,8 +15,10 @@ log = logging.getLogger("happsplit")
 
 
 def ps(script, timeout=60):
+    """Выполнить скрипт. Ошибки с -ErrorAction SilentlyContinue не считаются сбоем (exit 0 в конце);
+    при $ErrorActionPreference='Stop' первая ошибка прерывает скрипт с кодом 1."""
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                        "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + script],
+                        "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + script + "\nexit 0"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=timeout, creationflags=CREATE_NO_WINDOW)
     if r.returncode != 0:
