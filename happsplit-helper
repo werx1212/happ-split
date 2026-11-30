@@ -1,0 +1,3 @@
+#!/bin/sh
+# Точка входа для pkexec: polkit показывает понятный запрос «Happ Split», а не «python3».
+exec /usr/bin/python3 -I /usr/local/lib/happsplit/helper.py "$@"

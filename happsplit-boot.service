@@ -1,0 +1,13 @@
+[Unit]
+Description=Happ Split: kill switch и правила при загрузке, до поднятия сети
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py refresh --offline
+
+[Install]
+WantedBy=sysinit.target

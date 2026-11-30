@@ -3,10 +3,12 @@
 
 Команды:
   apply <config.json>   (root) сохранить конфиг, обновить обёртки приложений, применить правила
-  refresh               (root) заново применить правила, переразрешить домены, обновить шлюз
+  refresh [--offline]   (root) заново применить правила, переразрешить домены, обновить шлюз
+                        --offline: не разрешать домены (берётся кэш) — для запуска при загрузке
   off                   (root) снять все правила (обёртки приложений остаются)
   render [config.json]  показать, какие правила nft будут применены (без root, ничего не меняет)
   status                показать состояние в JSON
+  check-host <хост>     проверить хост (для окна настройки)
   group-of <path>       (служебная) какая группа у приложения — для скрипта launch
 """
 import grp
@@ -16,6 +18,7 @@ import os
 import pwd
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,14 +43,24 @@ MODES = ("vpn", "direct")
 PRIVATE = ("10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, "
            "172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255")
 
+# DNS: системный резолвер (systemd-resolved) по умолчанию спрашивает роутер/провайдера мимо VPN.
+# С опцией dns_vpn его запросы перенаправляются на DNS_SERVER через туннель.
+RESOLVER_USER = "systemd-resolve"
+DNS_SERVER = "1.1.1.1"
+
 PATH_RE = re.compile(r"^/[A-Za-z0-9._+@/-]+$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
-# то, что нельзя оборачивать — сломает систему
-DENY = {"sh", "bash", "dash", "zsh", "sudo", "su", "pkexec", "sg", "newgrp", "python3",
-        "env", "login", "systemctl", "dpkg", "apt", "apt-get", "nft", "ip", "Happ", "happd", "xray"}
+# то, что нельзя оборачивать — сломает систему или сам happsplit (launch вызывает id, sg, python3)
+DENY = {"sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox",
+        "sudo", "su", "pkexec", "sg", "newgrp", "id", "printf", "env", "login", "setpriv",
+        "systemctl", "systemd-run", "dpkg", "dpkg-divert", "apt", "apt-get", "groupadd", "usermod",
+        "nft", "ip", "iptables", "Happ", "happd", "xray", "sing-box", "nm-dispatcher"}
+DENY_RE = re.compile(r"^(python|perl|ruby|php|lua|node|bash|sh)[0-9.]*$")
+DENY_DIRS = ("/usr/sbin/", "/sbin/", "/etc/", "/boot/", "/usr/lib/systemd/", LIB + "/")
 
-DEFAULT_CFG = {"enabled": True, "mode": "vpn", "tun": "happ-xray", "apps": [], "hosts": []}
+DEFAULT_CFG = {"enabled": True, "mode": "vpn", "tun": "happ-xray", "dns_vpn": True,
+               "apps": [], "hosts": []}
 
 # старый формат: category -> (route, killswitch)
 OLD_CATS = {"default": ("default", False), "direct": ("direct", False),
@@ -115,9 +128,37 @@ def clean_path(v):
     return v
 
 
+def is_our_wrapper(path):
+    try:
+        with open(path, "rb") as f:
+            return b"happsplit wrapper" in f.read(200)
+    except OSError:
+        return False
+
+
+def check_wrappable(path):
+    """Строгая проверка перед новой обёрткой: смотрим на настоящий файл, а не только на имя."""
+    real = os.path.realpath(path)
+    for p in (path, real):
+        name = os.path.basename(p)
+        if name in DENY or DENY_RE.match(name):
+            raise ValueError(f"это системная программа, её нельзя оборачивать: {path}")
+        if p.startswith(DENY_DIRS):
+            raise ValueError(f"файлы из {os.path.dirname(p)} оборачивать нельзя: {path}")
+    try:
+        st = os.stat(real)
+    except OSError:
+        raise ValueError(f"файл не найден: {path}")
+    if not stat.S_ISREG(st.st_mode) or not st.st_mode & 0o111:
+        raise ValueError(f"это не исполняемый файл: {path}")
+    if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+        raise ValueError(f"у файла есть setuid/setgid, его нельзя оборачивать: {path}")
+
+
 def validate(cfg):
     out = dict(DEFAULT_CFG)
     out["enabled"] = bool(cfg.get("enabled", True))
+    out["dns_vpn"] = bool(cfg.get("dns_vpn", True))
     out["mode"] = cfg.get("mode", "vpn")
     if out["mode"] not in MODES:
         raise ValueError("неверный режим")
@@ -165,7 +206,7 @@ def detect_wan(tun):
     return (best["dev"], best["gateway"]) if best else (None, None)
 
 
-def resolve_hosts(hosts):
+def resolve_hosts(hosts, offline=False):
     """Список хостов -> множество элементов nft (IP/подсети). Домены разрешаются в IPv4."""
     root = os.geteuid() == 0
     cache = load_json(STATE + "/resolved.json", {}) if root else {}
@@ -175,15 +216,16 @@ def resolve_hosts(hosts):
             out.add(h)
             continue
         ips = set()
-        try:
-            for ai in socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM):
-                ips.add(ai[4][0])
-        except OSError:
-            pass
+        if not offline:
+            try:
+                for ai in socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM):
+                    ips.add(ai[4][0])
+            except OSError:
+                pass
         ips = sorted(ips) or cache.get(h, [])  # не разрешилось — берём прошлый результат
         new_cache[h] = ips
         out.update(ip + "/32" for ip in ips)
-    if root:
+    if root and not offline:
         save_json(STATE + "/resolved.json", new_cache)
     return out
 
@@ -195,11 +237,19 @@ def gid(name):
         return None
 
 
+def uid(name):
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return None
+
+
 # ---------- генерация правил ----------
 
 def render(cfg, wan, hosts=()):
     g = {name: gid(name) for name in ALL_GROUPS}
     tun = cfg["tun"]
+    res = uid(RESOLVER_USER) if cfg.get("dns_vpn") else None
     L = ["add table ip happsplit", "delete table ip happsplit",
          "add table inet happsplit_ks", "delete table inet happsplit_ks", "",
          "table ip happsplit {",
@@ -208,12 +258,15 @@ def render(cfg, wan, hosts=()):
     if hosts:
         L.append("    elements = { " + ", ".join(sorted(hosts)) + " }")
     L += ["  }",
-         "  chain route_out {",
-         "    type route hook output priority mangle; policy accept;",
-         '    oif "lo" accept',
-         f"    ip daddr {{ {PRIVATE} }} accept",
-         # хосты напрямую — важнее всего, для любых приложений
-         f"    ip daddr @direct_hosts meta mark set {MARK} accept"]
+          "  chain route_out {",
+          "    type route hook output priority mangle; policy accept;",
+          '    oif "lo" accept',
+          f"    ip daddr {{ {PRIVATE} }} accept"]
+    if res is not None:
+        # DNS системного резолвера никогда не помечаем «напрямую» — он пойдёт в туннель
+        L.append(f"    meta skuid {res} meta l4proto {{ tcp, udp }} th dport 53 accept")
+    # хосты напрямую — важнее всего, для любых приложений
+    L.append(f"    ip daddr @direct_hosts meta mark set {MARK} accept")
     # приложения «Через VPN» (с kill switch и без) — никогда не в обход
     vpn = [str(g[n]) for n in ("vpnforce", "vpnonly") if g[n] is not None]
     if vpn:
@@ -225,11 +278,21 @@ def render(cfg, wan, hosts=()):
     if cfg["mode"] == "direct":
         L.append(f"    meta mark set {MARK}")
     L.append("  }")
-    if wan:
-        L += ["  chain nat_post {",
-              "    type nat hook postrouting priority srcnat; policy accept;",
-              f'    meta mark {MARK} oifname "{wan}" masquerade',
+    if res is not None:
+        # запросы резолвера к роутеру/провайдеру -> DNS_SERVER (маршрут по умолчанию = туннель)
+        L += ["  chain nat_out {",
+              "    type nat hook output priority dstnat; policy accept;",
+              f"    meta skuid {res} ip daddr != 127.0.0.0/8 meta l4proto {{ tcp, udp }} th dport 53 "
+              f"dnat to {DNS_SERVER}",
               "  }"]
+    if wan or res is not None:
+        L += ["  chain nat_post {",
+              "    type nat hook postrouting priority srcnat; policy accept;"]
+        if wan:
+            L.append(f'    meta mark {MARK} oifname "{wan}" masquerade')
+        if res is not None:
+            L.append(f'    meta skuid {res} oifname "{tun}" masquerade')
+        L.append("  }")
     L.append("}")
     # kill switch: у приложений с галочкой блокируется всё, что не идёт в туннель
     # и не помечено «напрямую» (локальная сеть разрешена)
@@ -243,13 +306,26 @@ def render(cfg, wan, hosts=()):
               f'    {sel} oifname "{tun}" accept',
               f"    {sel} meta mark {MARK} accept",
               f"    {sel} ip daddr {{ {PRIVATE} }} accept",
-              f'    {sel} limit rate 5/second log prefix "HAPPSPLIT-KS: "',
-              f"    {sel} drop"]
+              f'    {sel} limit rate 6/minute burst 3 packets log prefix "HAPPSPLIT-KS: "',
+              f"    {sel} counter drop"]
     L += ["  }", "}", ""]
     return "\n".join(L)
 
 
 # ---------- применение ----------
+
+def rp_restore():
+    saved = load_json(STATE + "/rp_filter.json", {})
+    for iface, val in saved.items():
+        if IFACE_RE.match(iface):
+            try:
+                with open(f"/proc/sys/net/ipv4/conf/{iface}/rp_filter", "w") as f:
+                    f.write(str(val))
+            except OSError:
+                pass
+    if saved:
+        save_json(STATE + "/rp_filter.json", {})
+
 
 def routing_off():
     while run(["ip", "rule", "del", "fwmark", MARK, "lookup", RT_TABLE], check=False).returncode == 0:
@@ -257,15 +333,32 @@ def routing_off():
     run(["ip", "route", "flush", "table", RT_TABLE], check=False)
 
 
+def our_rules():
+    try:
+        rules = json.loads(run(["ip", "-j", "-4", "rule"]).stdout or "[]")
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return []
+    return [r for r in rules if r.get("fwmark") in (MARK, "256")]
+
+
 def routing_on(wan, gw):
-    routing_off()
-    run(["ip", "rule", "add", "fwmark", MARK, "lookup", RT_TABLE, "priority", RULE_PRIO])
+    """Без паузы: правило добавляем, только если его нет; маршрут меняем атомарно (replace)."""
+    rules = our_rules()
+    ok = (len(rules) == 1 and str(rules[0].get("table")) == RT_TABLE
+          and str(rules[0].get("priority")) == RULE_PRIO)
+    if not ok:
+        while run(["ip", "rule", "del", "fwmark", MARK, "lookup", RT_TABLE], check=False).returncode == 0:
+            pass
+        run(["ip", "rule", "add", "fwmark", MARK, "lookup", RT_TABLE, "priority", RULE_PRIO])
     run(["ip", "route", "replace", "default", "via", gw, "dev", wan, "table", RT_TABLE])
     rp = f"/proc/sys/net/ipv4/conf/{wan}/rp_filter"
     try:
         with open(rp) as f:
-            strict = f.read().strip() == "1"
-        if strict:
+            cur = f.read().strip()
+        if cur == "1":
+            saved = load_json(STATE + "/rp_filter.json", {})
+            saved.setdefault(wan, cur)
+            save_json(STATE + "/rp_filter.json", saved)
             with open(rp, "w") as f:
                 f.write("2")
     except OSError:
@@ -273,6 +366,16 @@ def routing_on(wan, gw):
 
 
 def nft_apply(script):
+    """Применить правила. Если они не изменились и таблицы на месте — ничего не трогаем."""
+    last = STATE + "/applied.nft"
+    try:
+        with open(last) as f:
+            same = f.read() == script
+    except OSError:
+        same = False
+    if same and run(["nft", "list", "table", "ip", "happsplit"], check=False).returncode == 0 \
+            and run(["nft", "list", "table", "inet", "happsplit_ks"], check=False).returncode == 0:
+        return
     with tempfile.NamedTemporaryFile("w", suffix=".nft", delete=False) as f:
         f.write(script)
         path = f.name
@@ -282,26 +385,38 @@ def nft_apply(script):
             die("nft отклонил правила:\n" + r.stderr)
     finally:
         os.unlink(path)
+    os.makedirs(STATE, exist_ok=True)
+    with open(last, "w") as f:
+        f.write(script)
 
 
 def rules_off():
     run(["nft", "delete", "table", "ip", "happsplit"], check=False)
     run(["nft", "delete", "table", "inet", "happsplit_ks"], check=False)
+    try:
+        os.unlink(STATE + "/applied.nft")
+    except OSError:
+        pass
     routing_off()
+    rp_restore()
 
 
-def refresh():
+def refresh(offline=False):
     need_root()
-    cfg = load_json(CFG)
-    if not cfg:
+    raw = load_json(CFG)
+    if not raw:
         return
-    cfg = validate(cfg)
+    try:
+        cfg = validate(raw)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        # испорченный конфиг: оставляем действующие правила как есть
+        die(f"конфиг {CFG} не прошёл проверку ({e}); правила не менялись")
     if not cfg["enabled"]:
         rules_off()
         print("Правила выключены.")
         return
     wan, gw = detect_wan(cfg["tun"])
-    nft_apply(render(cfg, wan, resolve_hosts(cfg["hosts"])))
+    nft_apply(render(cfg, wan, resolve_hosts(cfg["hosts"], offline)))
     if wan:
         routing_on(wan, gw)
         print(f"Правила применены. Обход VPN через {wan} ({gw}).")
@@ -321,18 +436,20 @@ def wrap(path):
         run(["dpkg-divert", "--local", "--rename", "--divert", real, "--add", path])
     else:
         real = true  # уже перенаправлен (например, нашей ручной обёрткой .real)
+    want = f'#!/bin/sh\n# happsplit wrapper\nexec {LIB}/launch "{path}" "{real}" "$@"\n'
+    try:
+        with open(path) as f:
+            if f.read() == want:
+                return
+    except OSError:
+        pass
     with open(path, "w") as f:
-        f.write(f'#!/bin/sh\n# happsplit wrapper\nexec {LIB}/launch "{path}" "{real}" "$@"\n')
+        f.write(want)
     os.chmod(path, 0o755)
 
 
 def unwrap(path):
-    try:
-        with open(path) as f:
-            ours = "happsplit wrapper" in f.read(200)
-    except OSError:
-        ours = False
-    if ours:
+    if is_our_wrapper(path):
         os.remove(path)
         run(["dpkg-divert", "--local", "--rename", "--remove", path], check=False)
 
@@ -349,17 +466,21 @@ def apply(path):
     src = load_json(path)
     if src is None:
         die(f"не удалось прочитать {path}")
-    try:
-        cfg = validate(src)
-    except (ValueError, KeyError, TypeError) as e:
-        die(str(e))
-
-    uid = os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID")
-    user = pwd.getpwuid(int(uid)).pw_name if uid else None
-    ensure_groups(user)
-
     wrapped_file = STATE + "/wrapped.json"
     wrapped = set(load_json(wrapped_file, []))
+    try:
+        cfg = validate(src)
+        for a in cfg["apps"]:
+            # уже обёрнутые не проверяем повторно (на месте файла лежит наша обёртка)
+            if a["path"] not in wrapped and not is_our_wrapper(a["path"]):
+                check_wrappable(a["path"])
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        die(str(e))
+
+    uid_ = os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID")
+    user = pwd.getpwuid(int(uid_)).pw_name if uid_ else None
+    ensure_groups(user)
+
     want = {a["path"] for a in cfg["apps"]}
     for p in sorted(wrapped - want):
         unwrap(p)
@@ -377,7 +498,7 @@ def group_of(path):
     cfg = load_json(CFG, {})
     try:
         cfg = validate(cfg)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return
     for a in cfg["apps"]:
         if a["path"] == path:
@@ -409,8 +530,8 @@ def main():
     cmd = a[0]
     if cmd == "apply" and len(a) == 2:
         apply(a[1])
-    elif cmd == "refresh":
-        refresh()
+    elif cmd == "refresh" and a[1:] in ([], ["--offline"]):
+        refresh(offline=a[1:] == ["--offline"])
     elif cmd == "off":
         need_root()
         rules_off()
@@ -421,6 +542,11 @@ def main():
         print(render(cfg, wan or "WAN?", resolve_hosts(cfg["hosts"])))
     elif cmd == "status":
         status()
+    elif cmd == "check-host" and len(a) == 2:
+        try:
+            print(clean_host(a[1]))
+        except ValueError as e:
+            die(str(e))
     elif cmd == "group-of" and len(a) == 2:
         group_of(a[1])
     else:

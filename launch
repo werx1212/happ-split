@@ -3,6 +3,11 @@
 orig="$1"; real="$2"; shift 2
 grp=$(/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig" 2>/dev/null)
 if [ -n "$grp" ] && [ "$(id -gn)" != "$grp" ]; then
-    exec sg "$grp" -c "exec $(printf '%q ' "$real" "$@")"
+    # sg выполняет команду через /bin/sh (dash), поэтому кавычки в стиле POSIX, а не printf %q
+    cmd="exec"
+    for a in "$real" "$@"; do
+        cmd+=" '${a//\'/\'\\\'\'}'"
+    done
+    exec sg "$grp" -c "$cmd"
 fi
 exec "$real" "$@"
