@@ -1,0 +1,176 @@
+"""Работа с Windows: PowerShell, разрешение доменов, синхронизация правил."""
+import json
+import logging
+import os
+import re
+import socket
+import subprocess
+import time
+
+from . import config as C
+from . import plan as P
+
+CREATE_NO_WINDOW = 0x08000000
+log = logging.getLogger("happsplit")
+
+
+def ps(script, timeout=60):
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8\n" + script],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, creationflags=CREATE_NO_WINDOW)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or f"PowerShell завершился с кодом {r.returncode}")
+    return r.stdout
+
+
+def ps_json(script):
+    out = ps(script).strip()
+    if not out:
+        return []
+    data = json.loads(out)
+    return data if isinstance(data, list) else [data]
+
+
+def get_network(cfg):
+    routes = ps_json(
+        "Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.DestinationPrefix -in '0.0.0.0/0','0.0.0.0/1','128.0.0.0/1' } | "
+        "ForEach-Object { $i = Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4 "
+        "-ErrorAction SilentlyContinue; [pscustomobject]@{ifIndex=$_.ifIndex; InterfaceAlias=$_.InterfaceAlias; "
+        "NextHop=$_.NextHop; DestinationPrefix=$_.DestinationPrefix; metric=$_.RouteMetric + $i.InterfaceMetric} } | "
+        "ConvertTo-Json -Compress")
+    adapters = ps_json("Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | "
+                       "Select-Object ifIndex, Name, InterfaceDescription, Status | ConvertTo-Json -Compress")
+    ifaces = ps_json("Get-NetIPInterface -ErrorAction SilentlyContinue | "
+                     "Select-Object -Unique InterfaceAlias, ifIndex | ConvertTo-Json -Compress")
+    net = P.pick_network(routes, adapters, cfg.get("tun", ""))
+    # интерфейсы, где kill switch блокирует: все, кроме туннеля и loopback
+    net["block_ifaces"] = sorted({i["InterfaceAlias"] for i in ifaces
+                                  if i["ifIndex"] != net["tun"] and not re.match(r"(?i)loopback", i["InterfaceAlias"])})
+    net["adapters"] = [a.get("Name") for a in adapters if a.get("Name")]
+    if net["phys"]:
+        ips = ps_json(f"Get-NetIPAddress -InterfaceIndex {int(net['phys']['ifindex'])} -AddressFamily IPv4 "
+                      "-ErrorAction SilentlyContinue | Select-Object IPAddress | ConvertTo-Json -Compress")
+        net["phys"]["ip"] = ips[0]["IPAddress"] if ips else None
+    return net
+
+
+def resolve_hosts(hosts, cache):
+    """-> (множество сетей, новый кэш). Домен не разрешился — берём прошлый результат."""
+    out, new = set(), {}
+    for h in hosts:
+        if re.match(r"^[0-9./]+$", h):
+            out.add(h)
+            continue
+        ips = set()
+        try:
+            for ai in socket.getaddrinfo(h.removeprefix("*."), None, socket.AF_INET, socket.SOCK_STREAM):
+                ips.add(ai[4][0])
+        except OSError:
+            pass
+        ips = sorted(ips) or cache.get(h, [])
+        new[h] = ips
+        out.update(ip + "/32" for ip in ips)
+    return out, new
+
+
+def sync(cfg, resolve=True):
+    """Привести систему к конфигу. Возвращает статус для окна."""
+    state = C.load_json(C.STATE, {})
+    net = get_network(cfg)
+    if resolve or "resolved" not in state:
+        nets, state["resolved"] = resolve_hosts(cfg["hosts"], state.get("resolved", {}))
+    else:
+        nets, _ = resolve_hosts([h for h in cfg["hosts"] if re.match(r"^[0-9./]+$", h)], {})
+        for ips in state["resolved"].values():
+            nets.update(ip + "/32" for ip in ips)
+
+    # маршруты «хостов напрямую»
+    want = P.wanted_routes(cfg, nets, net["phys"])
+    have = {k: tuple(v) for k, v in state.get("routes", {}).items()}
+    script = P.ps_sync_routes(have, want)
+    if script:
+        ps(script)
+    state["routes"] = {k: list(v) for k, v in want.items()}
+
+    # kill switch
+    rules = P.ks_rules(cfg, net["block_ifaces"], nets)
+    script, gen = P.ps_sync_firewall(rules)
+    if gen != state.get("fw_gen"):
+        ps(script)
+        state["fw_gen"] = gen
+    C.save_json(C.STATE, state)
+
+    status = {"time": time.time(), "tun_up": net["tun"] is not None, "tun": net["tun_alias"],
+              "phys": net["phys"], "ks_rules": len(rules), "routes": len(want),
+              "enabled": cfg["enabled"], "adapters": net["adapters"]}
+    C.save_json(C.STATUS, status)
+    return status
+
+
+def off():
+    state = C.load_json(C.STATE, {})
+    script = P.ps_sync_routes({k: tuple(v) for k, v in state.get("routes", {}).items()}, {})
+    if script:
+        ps(script)
+    ps(P.ps_remove_firewall())
+    C.save_json(C.STATE, {"resolved": state.get("resolved", {})})
+
+
+TASK = "HappSplit"
+
+
+def install_task(exe):
+    """Фоновая задача при загрузке от SYSTEM: держит маршруты и правила в актуальном состоянии."""
+    subprocess.run(["schtasks", "/Create", "/TN", TASK, "/TR", f'"{exe}" --service', "/SC", "ONSTART",
+                    "/RU", "SYSTEM", "/RL", "HIGHEST", "/F"], capture_output=True, check=True,
+                   creationflags=CREATE_NO_WINDOW)
+    subprocess.run(["schtasks", "/Run", "/TN", TASK], capture_output=True, creationflags=CREATE_NO_WINDOW)
+
+
+def task_installed():
+    return subprocess.run(["schtasks", "/Query", "/TN", TASK], capture_output=True,
+                          creationflags=CREATE_NO_WINDOW).returncode == 0
+
+
+def remove_task():
+    subprocess.run(["schtasks", "/End", "/TN", TASK], capture_output=True, creationflags=CREATE_NO_WINDOW)
+    subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
+
+
+def service_loop():
+    """Каждые 10 с проверяет сеть, каждые 2 мин переразрешает домены."""
+    logging.basicConfig(filename=C.LOG, level=logging.INFO, format="%(asctime)s %(message)s")
+    last_resolve, last_mtime, driver = 0, None, None
+    while True:
+        try:
+            cfg = C.load_cfg()
+            now = time.time()
+            try:
+                mtime = os.path.getmtime(C.CFG)
+            except OSError:
+                mtime = None
+            resolve = now - last_resolve > 120 or mtime != last_mtime
+            sync(cfg, resolve)
+            if resolve:
+                last_resolve, last_mtime = now, mtime
+            driver = _driver_step(cfg, driver)
+        except Exception as e:  # noqa: BLE001 — служба не должна падать
+            log.warning("ошибка: %s", e)
+        time.sleep(10)
+
+
+def _driver_step(cfg, driver):
+    """Режим с драйвером WinDivert: запускается и останавливается по конфигу."""
+    want = cfg["enabled"] and cfg["driver"] and C.needs_driver(cfg)
+    if want and driver is None:
+        from . import divert
+        driver = divert.Router()
+        driver.start(cfg)
+    elif want:
+        driver.update(cfg)
+    elif driver is not None:
+        driver.stop()
+        driver = None
+    return driver

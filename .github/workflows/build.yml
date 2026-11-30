@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Синтаксис
+        run: python3 -m py_compile linux/*.py && bash -n linux/install.sh linux/uninstall.sh linux/launch
+      - name: Тесты логики
+        run: python3 -m unittest discover -s linux/tests -v
+      - name: Правила nft в изолированной сети
+        run: sudo apt-get install -y nftables && sudo python3 linux/tests/netns_rules.py
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Зависимости
+        run: pip install -r windows/requirements.txt pyinstaller
+      - name: Тесты логики
+        working-directory: windows
+        run: python -m unittest discover -s tests -v
+      - name: Проверка на настоящей Windows (брандмауэр, маршруты, WinDivert)
+        working-directory: windows
+        run: python tests/integration_windows.py
+      - name: Сборка .exe
+        working-directory: windows
+        run: pyinstaller --onefile --noconsole --uac-admin --name HappSplit --collect-all pydivert happsplit.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HappSplit-windows
+          path: windows/dist/HappSplit.exe
+      - name: Релиз
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: windows/dist/HappSplit.exe

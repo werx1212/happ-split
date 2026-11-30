@@ -60,4 +60,4 @@ Happ держит туннель (интерфейс `happ-xray`). Happ Split р
 
 ## Лицензия
 
-MIT
+GPL-3.0 — см. [LICENSE](../LICENSE).
