@@ -1,0 +1,11 @@
+[Unit]
+Description=Happ Split: поддомены в «Хостах напрямую» и статистика
+After=network.target happsplit-boot.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/happsplit/happsplitd.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

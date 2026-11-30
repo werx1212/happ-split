@@ -3,26 +3,19 @@
 import json
 import os
 import shutil
-import subprocess
 import threading
 
 import gi
-
-import helper  # лежит рядом: проверка хостов
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
-LIB = "/usr/local/lib/happsplit"
-HELPER = LIB + "/helper.py"
-PKEXEC_HELPER = LIB + "/happsplit-helper"
-USER_CFG = os.path.expanduser("~/.config/happsplit/config.json")
-SYS_CFG = "/etc/happsplit/config.json"
+import common  # noqa: E402
+import helper  # noqa: E402  (проверка хостов)
+from common import ROUTES  # noqa: E402
 
 MODES = [("vpn", "Всё через VPN, кроме исключений"),
          ("direct", "Всё напрямую, кроме выбранного")]
-ROUTES = [("default", "По режиму"), ("direct", "Напрямую"), ("vpn", "Через VPN")]
-OLD_CATS = {"default": ("default", False), "direct": ("direct", False),
-            "vpn": ("vpn", False), "ks": ("vpn", True)}
+OLD_CATS = helper.OLD_CATS
 
 HELP = """Как это работает
 
@@ -35,16 +28,26 @@ Happ держит туннель (интерфейс happ-xray). Это окно
   • Kill switch (галочка): если туннель Happ упал, приложение теряет интернет, а не уходит мимо VPN.
     Для маршрута «Напрямую» галочка не действует.
     Локальная сеть (192.168.x.x, 10.x.x.x и т.п.) остаётся доступна всегда.
+  • Обычные программы оборачиваются (файл заменяется маленьким скриптом). Flatpak, Snap, AppImage
+    и программы из домашней папки настраиваются через свой ярлык в меню — запускайте их из меню.
+  • Если программа сама обновилась и затёрла обёртку, она восстанавливается автоматически.
 
 DNS через VPN (галочка вверху): системный DNS (systemd-resolved) спрашивает 1.1.1.1 через туннель,
 а не роутер/провайдера. Так провайдер не видит, какие сайты открывают приложения «через VPN».
 Минус: локальные имена роутера (*.lan, *.home) могут перестать разрешаться.
 
 Хосты напрямую: трафик к этим IP/доменам от любого приложения всегда идёт мимо VPN
-(важнее маршрута приложения и kill switch). Домены переразрешаются каждые 2 минуты.
+(важнее маршрута приложения и kill switch).
+  • example.com — только этот домен; *.example.com — домен со всеми поддоменами.
+  • IP доменов подхватываются в момент DNS-запроса и дополнительно переразрешаются каждые 2 минуты.
+    Браузер со своим DNS-over-HTTPS может получать другие IP — тогда добавьте подсеть.
 
-После изменения приложение нужно полностью закрыть и открыть снова.
-Нажимайте «Применить», чтобы изменения вступили в силу. Только IPv4."""
+Уже открытые соединения сохраняют свой маршрут; новые идут по новым правилам.
+После изменения маршрута приложения его нужно полностью закрыть и открыть снова.
+
+Проверить: показывает внешний IP и страну для каждого маршрута (запрос к ipinfo.io).
+Профили: сохраните набор настроек («Дом», «Работа») и переключайтесь здесь или из трея.
+Только IPv4."""
 
 
 def combo_store(pairs):
@@ -62,19 +65,8 @@ def key_of(pairs, label):
     return {v: k for k, v in pairs}.get(label, label)
 
 
-def load_cfg():
-    # действующие настройки — в /etc; ~/.config — только запасной вариант
-    for p in (SYS_CFG, USER_CFG):
-        try:
-            with open(p) as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            pass
-    return {"enabled": True, "mode": "vpn", "tun": "happ-xray", "dns_vpn": True, "apps": [], "hosts": []}
-
-
 def desktop_apps():
-    """(имя, путь к исполняемому файлу) из меню приложений."""
+    """(имя, ключ для конфига, что показать в колонке «Файл») из меню приложений."""
     res = {}
     for info in Gio.AppInfo.get_all():
         if not info.should_show():
@@ -82,17 +74,29 @@ def desktop_apps():
         exe = info.get_executable()
         if not exe:
             continue
+        did = info.get_id() if isinstance(info, Gio.DesktopAppInfo) else None
         path = exe if exe.startswith("/") else shutil.which(exe)
-        if path and path not in res:
-            res[path] = info.get_display_name()
-    return sorted(((n, p) for p, n in res.items()), key=lambda x: x[0].lower())
+        if common.needs_desktop_entry(path or exe, did):
+            key = "desktop:" + did
+        elif path:
+            key = path
+        else:
+            continue
+        if key not in res:
+            res[key] = info.get_display_name()
+    return sorted(((n, k, show_path(k)) for k, n in res.items()), key=lambda x: x[0].lower())
+
+
+def show_path(key):
+    return "ярлык " + key[len("desktop:"):] if key.startswith("desktop:") else key
 
 
 class Win(Gtk.Window):
     def __init__(self):
         super().__init__(title="Happ Split")
-        self.set_default_size(760, 520)
-        self.cfg = load_cfg()
+        self.set_default_size(820, 560)
+        self.set_icon_name("network-vpn")
+        self.cfg = common.load_cfg()
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
         self.add(box)
@@ -100,53 +104,84 @@ class Win(Gtk.Window):
         # --- верхняя панель ---
         top = Gtk.Box(spacing=8)
         box.pack_start(top, False, False, 0)
-        self.enabled = Gtk.Switch(active=self.cfg.get("enabled", True), valign=Gtk.Align.CENTER)
+        self.enabled = Gtk.Switch(valign=Gtk.Align.CENTER)
         top.pack_start(Gtk.Label(label="Включено"), False, False, 0)
         top.pack_start(self.enabled, False, False, 0)
         top.pack_start(Gtk.Label(label="   Режим:"), False, False, 0)
         self.mode = Gtk.ComboBoxText()
         for k, v in MODES:
             self.mode.append(k, v)
-        self.mode.set_active_id(self.cfg.get("mode", "vpn"))
         top.pack_start(self.mode, False, False, 0)
-        self.dns_vpn = Gtk.CheckButton(label="DNS через VPN", active=self.cfg.get("dns_vpn", True))
+        self.dns_vpn = Gtk.CheckButton(label="DNS через VPN")
         self.dns_vpn.set_tooltip_text("Системный DNS идёт через туннель на 1.1.1.1, а не к провайдеру")
         top.pack_start(self.dns_vpn, False, False, 6)
         apply_btn = Gtk.Button(label="Применить")
         apply_btn.get_style_context().add_class("suggested-action")
         apply_btn.connect("clicked", self.on_apply)
         top.pack_end(apply_btn, False, False, 0)
+        check_btn = Gtk.Button(label="Проверить")
+        check_btn.set_tooltip_text("Внешний IP для каждого маршрута")
+        check_btn.connect("clicked", self.on_check)
+        top.pack_end(check_btn, False, False, 0)
+
+        # --- профили ---
+        prow = Gtk.Box(spacing=6)
+        box.pack_start(prow, False, False, 0)
+        prow.pack_start(Gtk.Label(label="Профиль:"), False, False, 0)
+        self.profile = Gtk.ComboBoxText()
+        prow.pack_start(self.profile, False, False, 0)
+        for text, cb in (("Загрузить", self.on_profile_load), ("Сохранить как…", self.on_profile_save),
+                         ("Удалить профиль", self.on_profile_delete)):
+            b = Gtk.Button(label=text)
+            b.connect("clicked", cb)
+            prow.pack_start(b, False, False, 0)
+        for text, cb in (("Импорт…", self.on_import), ("Экспорт…", self.on_export)):
+            b = Gtk.Button(label=text)
+            b.connect("clicked", cb)
+            prow.pack_end(b, False, False, 0)
+        self.fill_profiles()
 
         self.status = Gtk.Label(xalign=0)
+        self.status.set_line_wrap(True)
         box.pack_start(self.status, False, False, 0)
 
-        nb = Gtk.Notebook()
+        nb = self.nb = Gtk.Notebook()
         box.pack_start(nb, True, True, 0)
         nb.append_page(self.apps_page(), Gtk.Label(label="Приложения"))
         nb.append_page(self.hosts_page(), Gtk.Label(label="Хосты напрямую"))
+        nb.append_page(self.procs_page(), Gtk.Label(label="Процессы"))
         nb.append_page(self.help_page(), Gtk.Label(label="Справка"))
-        for h in self.cfg.get("hosts", []):
-            self.hosts_store.append([h])
 
-        for a in self.cfg.get("apps", []):
+        self.set_cfg(self.cfg)
+        self.update_status()
+        GLib.timeout_add_seconds(5, self.update_status)
+
+    # --- заполнение из конфига ---
+    def set_cfg(self, cfg):
+        self.enabled.set_active(cfg.get("enabled", True))
+        self.mode.set_active_id(cfg.get("mode", "vpn"))
+        self.dns_vpn.set_active(cfg.get("dns_vpn", True))
+        self.apps_store.clear()
+        for a in cfg.get("apps", []):
             if "category" in a and "route" not in a:
                 route, ks = OLD_CATS.get(a["category"], ("default", False))
             else:
                 route, ks = a.get("route", "default"), bool(a.get("killswitch", False))
             self.add_row(a.get("name", ""), a["path"], route, ks)
-
-        self.update_status()
-        GLib.timeout_add_seconds(5, self.update_status)
+        self.hosts_store.clear()
+        for h in cfg.get("hosts", []):
+            self.hosts_store.append([h])
 
     # --- вкладки ---
-    # колонки: 0 имя, 1 путь, 2 маршрут (подпись), 3 kill switch, 4 галочка активна
+    # колонки: 0 имя, 1 ключ (путь или desktop:id), 2 маршрут (подпись), 3 kill switch, 4 галочка активна, 5 показ
     def add_row(self, name, path, route, ks):
-        self.apps_store.append([name, path, label_of(ROUTES, route), ks and route != "direct", route != "direct"])
+        self.apps_store.append([name, path, label_of(ROUTES, route), ks and route != "direct",
+                                route != "direct", show_path(path)])
 
     def apps_page(self):
-        self.apps_store = Gtk.ListStore(str, str, str, bool, bool)
+        self.apps_store = Gtk.ListStore(str, str, str, bool, bool, str)
         tv = self.apps_view = Gtk.TreeView(model=self.apps_store)
-        for i, title in ((0, "Приложение"), (1, "Файл")):
+        for i, title in ((0, "Приложение"), (5, "Файл")):
             col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
             col.set_resizable(True)
             col.set_expand(True)
@@ -179,11 +214,12 @@ class Win(Gtk.Window):
         sw.add(tv)
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=6)
         page.pack_start(Gtk.Label(xalign=0, wrap=True, label=(
-            "Трафик к этим хостам от любого приложения идёт мимо VPN. "
-            "Например, ваш SSH-сервер.")), False, False, 0)
+            "Трафик к этим хостам от любого приложения идёт мимо VPN. Например, ваш SSH-сервер. "
+            "*.example.com — домен со всеми поддоменами.")), False, False, 0)
         page.pack_start(sw, True, True, 0)
         row = Gtk.Box(spacing=6)
-        entry = Gtk.Entry(placeholder_text="1.2.3.4, 1.2.3.0/24 или server.example.com", hexpand=True)
+        entry = Gtk.Entry(placeholder_text="1.2.3.4, 1.2.3.0/24, server.example.com или *.example.com",
+                          hexpand=True)
 
         def add(*_):
             v = entry.get_text().strip()
@@ -208,6 +244,29 @@ class Win(Gtk.Window):
         page.pack_start(row, False, False, 0)
         return page
 
+    def procs_page(self):
+        self.procs_store = Gtk.ListStore(int, str, str)
+        tv = Gtk.TreeView(model=self.procs_store)
+        for i, title in ((1, "Процесс"), (0, "PID"), (2, "Маршрут")):
+            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
+            col.set_resizable(True)
+            col.set_sort_column_id(i)
+            tv.append_column(col)
+        sw = Gtk.ScrolledWindow(vexpand=True)
+        sw.add(tv)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=6)
+        page.pack_start(Gtk.Label(xalign=0, wrap=True, label=(
+            "Запущенные процессы с особым маршрутом. Остальные идут по режиму. "
+            "Если нужного приложения здесь нет — оно запущено до настройки: закройте и откройте его.")),
+            False, False, 0)
+        page.pack_start(sw, True, True, 0)
+        return page
+
+    def fill_procs(self):
+        self.procs_store.clear()
+        for pid, name, route in common.processes():
+            self.procs_store.append([pid, name, route])
+
     def on_route(self, renderer, path, it):
         label = renderer.props.model[it][1]
         row = self.apps_store[path]
@@ -230,9 +289,14 @@ class Win(Gtk.Window):
         return sw
 
     # --- действия ---
-    def error(self, text):
-        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.ERROR,
+    def error(self, text, secondary=None):
+        self.message(text, secondary, Gtk.MessageType.ERROR)
+
+    def message(self, text, secondary=None, kind=Gtk.MessageType.INFO):
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind,
                               buttons=Gtk.ButtonsType.OK, text=text)
+        if secondary:
+            d.format_secondary_text(secondary)
         d.run()
         d.destroy()
 
@@ -247,13 +311,13 @@ class Win(Gtk.Window):
     def add_from_menu(self, *_):
         dlg = Gtk.Dialog(title="Приложения из меню", transient_for=self, modal=True)
         dlg.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Добавить", Gtk.ResponseType.OK)
-        dlg.set_default_size(480, 500)
-        store = Gtk.ListStore(str, str)
-        for name, path in desktop_apps():
-            store.append([name, path])
+        dlg.set_default_size(560, 500)
+        store = Gtk.ListStore(str, str, str)
+        for name, key, shown in desktop_apps():
+            store.append([name, key, shown])
         tv = Gtk.TreeView(model=store)
         tv.append_column(Gtk.TreeViewColumn("Приложение", Gtk.CellRendererText(), text=0))
-        tv.append_column(Gtk.TreeViewColumn("Файл", Gtk.CellRendererText(), text=1))
+        tv.append_column(Gtk.TreeViewColumn("Файл", Gtk.CellRendererText(), text=2))
         tv.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
         tv.connect("row-activated", lambda *_: dlg.response(Gtk.ResponseType.OK))
         sw = Gtk.ScrolledWindow(vexpand=True)
@@ -263,9 +327,9 @@ class Win(Gtk.Window):
         if dlg.run() == Gtk.ResponseType.OK:
             model, paths = tv.get_selection().get_selected_rows()
             for p in paths:
-                name, path = model[p][0], model[p][1]
-                if not self.has_app(path):
-                    self.add_row(name, path, "default", False)
+                name, key = model[p][0], model[p][1]
+                if not self.has_app(key):
+                    self.add_row(name, key, "default", False)
         dlg.destroy()
 
     def add_file(self, *_):
@@ -275,6 +339,11 @@ class Win(Gtk.Window):
         dlg.set_current_folder("/usr/bin")
         if dlg.run() == Gtk.ResponseType.OK:
             path = dlg.get_filename()
+            if path.startswith(os.path.expanduser("~")) or path.lower().endswith(".appimage"):
+                dlg.destroy()
+                self.error("Файлы из домашней папки и AppImage добавляйте через «Добавить из меню…»",
+                           "Для них маршрут задаётся через ярлык в меню, а не обёрткой файла.")
+                return
             if not self.has_app(path):
                 self.add_row(os.path.basename(path), path, "default", False)
         dlg.destroy()
@@ -292,32 +361,121 @@ class Win(Gtk.Window):
 
     def on_apply(self, btn):
         cfg = self.collect()
-        os.makedirs(os.path.dirname(USER_CFG), exist_ok=True)
-        with open(USER_CFG, "w") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
         btn.set_sensitive(False)
         self.status.set_text("Применяю…")
 
         def work():
-            r = subprocess.run(["pkexec", PKEXEC_HELPER, "apply", USER_CFG],
-                               text=True, capture_output=True)
-            GLib.idle_add(done, r)
+            res = common.apply_cfg(cfg)
+            GLib.idle_add(done, *res)
 
-        def done(r):
+        def done(ok, msg):
             btn.set_sensitive(True)
-            ok = r.returncode == 0
-            msg = (r.stdout if ok else r.stderr).strip() or ("Готово." if ok else "Отменено.")
-            d = Gtk.MessageDialog(transient_for=self, modal=True,
-                                  message_type=Gtk.MessageType.INFO if ok else Gtk.MessageType.ERROR,
-                                  buttons=Gtk.ButtonsType.OK, text=msg)
-            if ok and cfg["apps"]:
-                d.format_secondary_text("Перезапустите приложения, у которых меняли маршрут.")
-            d.run()
-            d.destroy()
+            self.message(msg, "Перезапустите приложения, у которых меняли маршрут." if ok and cfg["apps"] else None,
+                         Gtk.MessageType.INFO if ok else Gtk.MessageType.ERROR)
+            if ok:
+                self.cfg = cfg
             self.update_status()
 
         threading.Thread(target=work, daemon=True).start()
 
+    def on_check(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label("Проверяю…")
+
+        def work():
+            GLib.idle_add(done, common.check_ip())
+
+        def done(res):
+            btn.set_sensitive(True)
+            btn.set_label("Проверить")
+            if not res:
+                self.error("Проверка не удалась")
+                return
+            lines = []
+            for r in res:
+                if r.get("error"):
+                    lines.append(f"{r['route']}:  {r['error']}")
+                else:
+                    place = ", ".join(x for x in (r.get("country"), r.get("city")) if x)
+                    lines.append(f"{r['route']}:  {r.get('ip')}  {place}  {r.get('org') or ''}".rstrip())
+            same = len({r.get("ip") for r in res[:2]}) == 1 and not res[0].get("error")
+            self.message("Внешний IP по маршрутам", "\n".join(lines) + (
+                "\n\n«Напрямую» и «Через VPN» дают один IP — туннель Happ не работает или обход не настроен."
+                if same else ""))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # --- профили, импорт/экспорт ---
+    def fill_profiles(self):
+        self.profile.remove_all()
+        for name in common.list_profiles():
+            self.profile.append(name, name)
+
+    def on_profile_load(self, *_):
+        name = self.profile.get_active_id()
+        if not name:
+            return
+        try:
+            self.set_cfg(helper.validate(common.load_profile(name)))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            self.error(f"Профиль не загружен: {e}")
+            return
+        self.status.set_text(f"Загружен профиль «{name}». Нажмите «Применить».")
+
+    def on_profile_save(self, *_):
+        dlg = Gtk.Dialog(title="Сохранить профиль", transient_for=self, modal=True)
+        dlg.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Сохранить", Gtk.ResponseType.OK)
+        entry = Gtk.Entry(placeholder_text="Например: Дом", activates_default=True,
+                          text=self.profile.get_active_id() or "")
+        dlg.set_default_response(Gtk.ResponseType.OK)
+        dlg.get_content_area().pack_start(entry, True, True, 6)
+        dlg.show_all()
+        if dlg.run() == Gtk.ResponseType.OK:
+            name = entry.get_text().strip()
+            try:
+                common.save_profile(name, self.collect())
+                self.fill_profiles()
+                self.profile.set_active_id(name)
+            except (OSError, ValueError) as e:
+                self.error(str(e))
+        dlg.destroy()
+
+    def on_profile_delete(self, *_):
+        name = self.profile.get_active_id()
+        if name:
+            try:
+                common.delete_profile(name)
+            except (OSError, ValueError) as e:
+                self.error(str(e))
+            self.fill_profiles()
+
+    def on_export(self, *_):
+        dlg = Gtk.FileChooserDialog(title="Экспорт настроек", transient_for=self,
+                                    action=Gtk.FileChooserAction.SAVE, do_overwrite_confirmation=True)
+        dlg.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Сохранить", Gtk.ResponseType.OK)
+        dlg.set_current_name("happsplit.json")
+        if dlg.run() == Gtk.ResponseType.OK:
+            try:
+                with open(dlg.get_filename(), "w") as f:
+                    json.dump(self.collect(), f, ensure_ascii=False, indent=2)
+            except OSError as e:
+                self.error(str(e))
+        dlg.destroy()
+
+    def on_import(self, *_):
+        dlg = Gtk.FileChooserDialog(title="Импорт настроек", transient_for=self,
+                                    action=Gtk.FileChooserAction.OPEN)
+        dlg.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Открыть", Gtk.ResponseType.OK)
+        if dlg.run() == Gtk.ResponseType.OK:
+            try:
+                with open(dlg.get_filename()) as f:
+                    self.set_cfg(helper.validate(json.load(f)))
+                self.status.set_text("Настройки импортированы. Нажмите «Применить».")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                self.error(f"Файл не подходит: {e}")
+        dlg.destroy()
+
+    # --- статус ---
     def update_status(self):
         """Опрос статуса в фоновом потоке, чтобы окно не подвисало."""
         if getattr(self, "_status_busy", False):
@@ -325,18 +483,29 @@ class Win(Gtk.Window):
         self._status_busy = True
 
         def work():
-            try:
-                s = json.loads(subprocess.run(["/usr/bin/python3", "-I", HELPER, "status"],
-                                              text=True, capture_output=True, timeout=10).stdout)
-                text = (f"Туннель Happ: {'есть' if s['tun_up'] else 'НЕТ'}   •   "
-                        f"Правила: {'работают' if s['rules_active'] else 'не активны'}   •   "
-                        f"Wi-Fi/сеть: {s['wan'] or 'не найдена'}")
-            except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+            s = common.get_status()
+            if not s:
                 text = "Статус недоступен"
+            else:
+                parts = [f"Туннель Happ: {'есть' if s['tun_up'] else 'НЕТ'}",
+                         f"Правила: {'работают' if s['rules_active'] else 'не активны'}",
+                         f"Wi-Fi/сеть: {s['wan'] or 'не найдена'}"]
+                if s.get("ks_blocked"):
+                    parts.append(f"Kill switch заблокировал: {s['ks_blocked']}")
+                if s.get("dyn_hosts"):
+                    parts.append(f"IP из DNS напрямую: {s['dyn_hosts']}")
+                if not s.get("daemon"):
+                    parts.append("служба happsplitd не запущена")
+                text = "   •   ".join(parts)
+                if s.get("broken_wrappers"):
+                    text += ("\nОбёртка слетела (приложение обновилось): " + ", ".join(s["broken_wrappers"])
+                             + " — исправится само за 2 минуты или нажмите «Применить».")
             GLib.idle_add(show, text)
 
         def show(text):
             self.status.set_text(text)
+            if self.nb.get_current_page() == 2:
+                self.fill_procs()
             self._status_busy = False
 
         threading.Thread(target=work, daemon=True).start()
@@ -347,6 +516,7 @@ def main():
     w = Win()
     w.connect("destroy", Gtk.main_quit)
     w.show_all()
+    w.nb.connect("switch-page", lambda nb, page, n: n == 2 and w.fill_procs())
     Gtk.main()
 
 

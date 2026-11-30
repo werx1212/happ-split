@@ -1,0 +1,8 @@
+#!/bin/sh
+# NetworkManager dispatcher: при смене сети сразу переприменить правила Happ Split,
+# не дожидаясь таймера (до 2 минут).
+case "$2" in
+    up|down|dhcp4-change|connectivity-change|reapply)
+        systemctl start --no-block happsplit.service ;;
+esac
+exit 0

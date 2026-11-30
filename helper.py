@@ -9,6 +9,8 @@
   render [config.json]  показать, какие правила nft будут применены (без root, ничего не меняет)
   status                показать состояние в JSON
   check-host <хост>     проверить хост (для окна настройки)
+  check                 внешний IP для каждого маршрута (без root, делает запросы к ipinfo.io)
+  myip                  (служебная) внешний IP текущего процесса в JSON
   group-of <path>       (служебная) какая группа у приложения — для скрипта launch
 """
 import grp
@@ -22,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 ETC = "/etc/happsplit"
 CFG = ETC + "/config.json"
@@ -51,11 +54,15 @@ DNS_SERVER = "1.1.1.1"
 PATH_RE = re.compile(r"^/[A-Za-z0-9._+@/-]+$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
 LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
+# приложение из меню (Flatpak, Snap, AppImage): маршрут задаётся через ярлык, без обёртки файла
+DESKTOP_RE = re.compile(r"^desktop:[A-Za-z0-9._-]{1,200}\.desktop$")
+RUN = "/run/happsplit"
 # то, что нельзя оборачивать — сломает систему или сам happsplit (launch вызывает id, sg, python3)
 DENY = {"sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox",
         "sudo", "su", "pkexec", "sg", "newgrp", "id", "printf", "env", "login", "setpriv",
         "systemctl", "systemd-run", "dpkg", "dpkg-divert", "apt", "apt-get", "groupadd", "usermod",
-        "nft", "ip", "iptables", "Happ", "happd", "xray", "sing-box", "nm-dispatcher"}
+        "nft", "ip", "iptables", "Happ", "happd", "xray", "sing-box", "nm-dispatcher",
+        "flatpak", "snap", "bwrap"}
 DENY_RE = re.compile(r"^(python|perl|ruby|php|lua|node|bash|sh)[0-9.]*$")
 DENY_DIRS = ("/usr/sbin/", "/sbin/", "/etc/", "/boot/", "/usr/lib/systemd/", LIB + "/")
 
@@ -103,8 +110,13 @@ def save_json(path, data, mode=0o644):
 # ---------- проверка конфига ----------
 
 def clean_host(v):
-    """IPv4, подсеть IPv4 или домен."""
+    """IPv4, подсеть IPv4, домен или *.домен (домен со всеми поддоменами)."""
     v = v.strip().lower()
+    if v.startswith("*."):
+        base = clean_host(v[2:])
+        if re.match(r"^[0-9./]+$", base):
+            raise ValueError(f"маска *. только для доменов: {v!r}")
+        return "*." + base
     v = re.sub(r"^[a-z]+://", "", v).split("/")[0] if not re.match(r"^[0-9./]+$", v) else v
     if re.match(r"^[0-9./]+$", v):
         try:
@@ -121,6 +133,10 @@ def clean_host(v):
 
 def clean_path(v):
     v = v.strip()
+    if v.startswith("desktop:"):
+        if not DESKTOP_RE.match(v):
+            raise ValueError(f"недопустимый ярлык: {v!r}")
+        return v
     if not PATH_RE.match(v) or "/../" in v or v.endswith("/.."):
         raise ValueError(f"недопустимый путь: {v!r}")
     if os.path.basename(v) in DENY or v.startswith(LIB):
@@ -218,7 +234,7 @@ def resolve_hosts(hosts, offline=False):
         ips = set()
         if not offline:
             try:
-                for ai in socket.getaddrinfo(h, None, socket.AF_INET, socket.SOCK_STREAM):
+                for ai in socket.getaddrinfo(h.removeprefix("*."), None, socket.AF_INET, socket.SOCK_STREAM):
                     ips.add(ai[4][0])
             except OSError:
                 pass
@@ -258,15 +274,23 @@ def render(cfg, wan, hosts=()):
     if hosts:
         L.append("    elements = { " + ", ".join(sorted(hosts)) + " }")
     L += ["  }",
+          # IP доменов из «Хостов напрямую», пойманные в DNS-ответах (их добавляет happsplitd)
+          "  set dyn_hosts {",
+          "    type ipv4_addr; flags timeout;",
+          "  }",
           "  chain route_out {",
           "    type route hook output priority mangle; policy accept;",
           '    oif "lo" accept',
+          # уже открытое соединение держит свой маршрут, даже если правила поменялись
+          f"    ct state established,related ct mark and {MARK} == {MARK} meta mark set {MARK} accept",
+          "    ct state established,related accept",
           f"    ip daddr {{ {PRIVATE} }} accept"]
     if res is not None:
         # DNS системного резолвера никогда не помечаем «напрямую» — он пойдёт в туннель
         L.append(f"    meta skuid {res} meta l4proto {{ tcp, udp }} th dport 53 accept")
     # хосты напрямую — важнее всего, для любых приложений
     L.append(f"    ip daddr @direct_hosts meta mark set {MARK} accept")
+    L.append(f"    ip daddr @dyn_hosts meta mark set {MARK} accept")
     # приложения «Через VPN» (с kill switch и без) — никогда не в обход
     vpn = [str(g[n]) for n in ("vpnforce", "vpnonly") if g[n] is not None]
     if vpn:
@@ -277,7 +301,11 @@ def render(cfg, wan, hosts=()):
     # всё остальное (включая «По режиму») — по режиму
     if cfg["mode"] == "direct":
         L.append(f"    meta mark set {MARK}")
-    L.append("  }")
+    L += ["  }",
+          "  chain remember {",
+          "    type filter hook postrouting priority mangle; policy accept;",
+          f"    ct state new meta mark {MARK} ct mark set ct mark or {MARK}",
+          "  }"]
     if res is not None:
         # запросы резолвера к роутеру/провайдеру -> DNS_SERVER (маршрут по умолчанию = туннель)
         L += ["  chain nat_out {",
@@ -297,6 +325,8 @@ def render(cfg, wan, hosts=()):
     # kill switch: у приложений с галочкой блокируется всё, что не идёт в туннель
     # и не помечено «напрямую» (локальная сеть разрешена)
     L += ["", "table inet happsplit_ks {",
+          "  counter ks_blocked {",
+          "  }",
           "  chain output {",
           "    type filter hook output priority filter; policy accept;"]
     ks = [str(g[n]) for n in ("vpnonly", "vpnautoks") if g[n] is not None]
@@ -307,7 +337,7 @@ def render(cfg, wan, hosts=()):
               f"    {sel} meta mark {MARK} accept",
               f"    {sel} ip daddr {{ {PRIVATE} }} accept",
               f'    {sel} limit rate 6/minute burst 3 packets log prefix "HAPPSPLIT-KS: "',
-              f"    {sel} counter drop"]
+              f'    {sel} counter name "ks_blocked" drop']
     L += ["  }", "}", ""]
     return "\n".join(L)
 
@@ -411,6 +441,12 @@ def refresh(offline=False):
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         # испорченный конфиг: оставляем действующие правила как есть
         die(f"конфиг {CFG} не прошёл проверку ({e}); правила не менялись")
+    for p in load_json(STATE + "/wrapped.json", []):
+        if not is_our_wrapper(p) and os.path.lexists(p):
+            try:
+                wrap(p)
+            except (OSError, subprocess.CalledProcessError, SystemExit):
+                print(f"Не удалось восстановить обёртку: {p}", file=sys.stderr)
     if not cfg["enabled"]:
         rules_off()
         print("Правила выключены.")
@@ -436,6 +472,10 @@ def wrap(path):
         run(["dpkg-divert", "--local", "--rename", "--divert", real, "--add", path])
     else:
         real = true  # уже перенаправлен (например, нашей ручной обёрткой .real)
+        if os.path.lexists(path) and not is_our_wrapper(path):
+            # приложение обновилось само и затёрло обёртку: новая версия становится настоящим файлом
+            os.replace(path, real)
+            print(f"Обёртка восстановлена: {path}")
     want = f'#!/bin/sh\n# happsplit wrapper\nexec {LIB}/launch "{path}" "{real}" "$@"\n'
     try:
         with open(path) as f:
@@ -472,6 +512,8 @@ def apply(path):
         cfg = validate(src)
         for a in cfg["apps"]:
             # уже обёрнутые не проверяем повторно (на месте файла лежит наша обёртка)
+            if a["path"].startswith("desktop:"):
+                continue
             if a["path"] not in wrapped and not is_our_wrapper(a["path"]):
                 check_wrappable(a["path"])
     except (ValueError, KeyError, TypeError, AttributeError) as e:
@@ -481,7 +523,7 @@ def apply(path):
     user = pwd.getpwuid(int(uid_)).pw_name if uid_ else None
     ensure_groups(user)
 
-    want = {a["path"] for a in cfg["apps"]}
+    want = {a["path"] for a in cfg["apps"] if not a["path"].startswith("desktop:")}
     for p in sorted(wrapped - want):
         unwrap(p)
     for p in sorted(want):
@@ -515,12 +557,57 @@ def status():
         rules = run(["ip", "rule"], check=False).stdout
     except OSError:
         rules = ""
+    broken = [p for p in load_json(STATE + "/wrapped.json", []) if not is_our_wrapper(p)]
+    stats = load_json(RUN + "/stats.json", {})
     print(json.dumps({
         "tun_up": os.path.exists(f"/sys/class/net/{tun}"),
         "rules_active": f"fwmark {MARK}" in rules,
         "wan": detect_wan(tun)[0],
         "enabled": cfg.get("enabled", True),
-    }))
+        "mode": cfg.get("mode", "vpn"),
+        "broken_wrappers": broken,
+        "ks_blocked": stats.get("ks_blocked"),
+        "dyn_hosts": stats.get("dyn_hosts"),
+        "daemon": bool(stats) and abs(stats.get("time", 0) - __import__("time").time()) < 30,
+    }, ensure_ascii=False))
+
+
+def myip():
+    for url in ("https://ipinfo.io/json", "https://api.ipify.org?format=json"):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "happsplit-check"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                d = json.load(r)
+            print(json.dumps({k: d.get(k) for k in ("ip", "country", "city", "org")}, ensure_ascii=False))
+            return
+        except (OSError, ValueError):
+            continue
+    print(json.dumps({"error": "нет ответа"}))
+
+
+CHECKS = [("Напрямую", "vpndirect"), ("Через VPN", "vpnforce"), ("По режиму", None)]
+
+
+def check():
+    """Внешний IP для каждого маршрута: запрос делается от имени нужной группы через sg."""
+    me = os.path.abspath(__file__)
+    primary = grp.getgrgid(pwd.getpwuid(os.getuid()).pw_gid).gr_name
+    out = []
+    for label, group in CHECKS:
+        group = group or primary
+        cmd = ["/usr/bin/python3", "-I", me, "myip"]
+        if gid(group) != os.getgid():
+            cmd = ["sg", group, "-c", f"/usr/bin/python3 -I {me} myip"]
+        r = None
+        try:
+            r = subprocess.run(cmd, text=True, capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+            d = json.loads(r.stdout.strip().splitlines()[-1])
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            why = (r.stderr.strip().splitlines() or [""])[-1] if r else ""
+            d = {"error": "не удалось" + (f": {why}" if why else " (примените настройки, чтобы создать группы)")}
+        d["route"] = label
+        out.append(d)
+    print(json.dumps(out, ensure_ascii=False))
 
 
 def main():
@@ -547,6 +634,10 @@ def main():
             print(clean_host(a[1]))
         except ValueError as e:
             die(str(e))
+    elif cmd == "check":
+        check()
+    elif cmd == "myip":
+        myip()
     elif cmd == "group-of" and len(a) == 2:
         group_of(a[1])
     else:
