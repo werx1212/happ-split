@@ -22,6 +22,12 @@ Happ держит туннель (интерфейс `happ-xray`). Happ Split р
 
 ## Установка
 
+Проще всего — пакетом из [Releases](https://github.com/werx1212/happ-split/releases):
+
+    sudo apt install ./happsplit_*_all.deb
+
+Или из исходников:
+
     sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-ayatanaappindicator3-0.1
     cd linux && sudo ./install.sh
 

@@ -166,6 +166,12 @@ def service_loop():
 def _driver_step(cfg, driver):
     """Режим с драйвером WinDivert: запускается и останавливается по конфигу."""
     want = cfg["enabled"] and cfg["driver"] and C.needs_driver(cfg)
+    if want:
+        try:
+            import pydivert  # noqa: F401
+        except ImportError:
+            log.warning("драйвер нужен по настройкам, но это сборка Lite без WinDivert")
+            want = False
     if want and driver is None:
         from . import divert
         driver = divert.Router()

@@ -11,6 +11,12 @@ from tkinter import filedialog, messagebox, ttk
 from . import config as C
 from . import system as S
 
+try:  # сборка Lite идёт без драйвера WinDivert
+    import pydivert  # noqa: F401
+    HAS_DRIVER = True
+except ImportError:
+    HAS_DRIVER = False
+
 ROUTES = [("default", "По режиму"), ("direct", "Напрямую"), ("vpn", "Через VPN")]
 MODES = [("vpn", "Всё через VPN, кроме исключений"), ("direct", "Всё напрямую, кроме выбранного")]
 
@@ -65,7 +71,7 @@ def myip(source_ip=None):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Happ Split")
+        self.title("Happ Split" + ("" if HAS_DRIVER else " Lite"))
         self.geometry("860x560")
         self.cfg = C.load_cfg()
 
@@ -77,8 +83,11 @@ class App(tk.Tk):
         self.mode = ttk.Combobox(top, state="readonly", width=32, values=[v for _, v in MODES])
         self.mode.set(label_of(MODES, self.cfg["mode"]))
         self.mode.pack(side="left")
-        self.driver = tk.BooleanVar(value=self.cfg["driver"])
-        ttk.Checkbutton(top, text="Драйвер (маршрут по приложениям)", variable=self.driver).pack(side="left", padx=8)
+        self.driver = tk.BooleanVar(value=self.cfg["driver"] and HAS_DRIVER)
+        if HAS_DRIVER:
+            ttk.Checkbutton(top, text="Драйвер (маршрут по приложениям)", variable=self.driver).pack(side="left", padx=8)
+        else:
+            ttk.Label(top, text="   версия Lite, без драйвера").pack(side="left")
         ttk.Button(top, text="Применить", command=self.on_apply).pack(side="right")
         ttk.Button(top, text="Проверить", command=self.on_check).pack(side="right", padx=4)
 
@@ -211,6 +220,10 @@ class App(tk.Tk):
             cfg = C.validate(self.collect())
         except (ValueError, KeyError) as e:
             messagebox.showerror("Happ Split", str(e))
+            return
+        if C.needs_driver(cfg) and not HAS_DRIVER:
+            messagebox.showerror("Happ Split", "Маршрут «Напрямую» для приложений и режим «Всё напрямую» есть "
+                                               "только в версии HappSplit-Full.exe (с драйвером WinDivert).")
             return
         if C.needs_driver(cfg) and not cfg["driver"]:
             if not messagebox.askyesno("Happ Split", "Маршрут «Напрямую» и режим «Всё напрямую» работают только "
