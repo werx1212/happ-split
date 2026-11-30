@@ -9,7 +9,7 @@
   render [config.json]  показать, какие правила nft будут применены (без root, ничего не меняет)
   status                показать состояние в JSON
   check-host <хост>     проверить хост (для окна настройки)
-  check                 внешний IP для каждого маршрута (без root, делает запросы к ipinfo.io)
+  check                 внешний IP для каждого маршрута (без root, запрос к cloudflare.com/cdn-cgi/trace)
   myip                  (служебная) внешний IP текущего процесса в JSON
   group-of <path>       (служебная) какая группа у приложения — для скрипта launch
 """
@@ -572,14 +572,23 @@ def status():
     }, ensure_ascii=False))
 
 
+# Сервисы «узнать свой IP» (ipinfo.io, ipify, ifconfig.me…) часто стоят в правилах маршрутизации
+# Happ/xray как «напрямую» (список geosite ip-geo-detect), поэтому показывают домашний IP при любом
+# маршруте. Трассировка Cloudflare в такие списки не входит и показывает реальный выход.
+IP_CHECK_URLS = ("https://www.cloudflare.com/cdn-cgi/trace", "https://cloudflare-dns.com/cdn-cgi/trace",
+                 "https://1.1.1.1/cdn-cgi/trace")
+
+
 def myip():
-    for url in ("https://ipinfo.io/json", "https://api.ipify.org?format=json"):
+    for url in IP_CHECK_URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "happsplit-check"})
             with urllib.request.urlopen(req, timeout=8) as r:
-                d = json.load(r)
-            print(json.dumps({k: d.get(k) for k in ("ip", "country", "city", "org")}, ensure_ascii=False))
-            return
+                kv = dict(line.split("=", 1) for line in r.read().decode().splitlines() if "=" in line)
+            if kv.get("ip"):
+                print(json.dumps({"ip": kv["ip"], "country": kv.get("loc"), "city": None,
+                                  "org": f"Cloudflare {kv.get('colo', '')}".strip()}, ensure_ascii=False))
+                return
         except (OSError, ValueError):
             continue
     print(json.dumps({"error": "нет ответа"}))
