@@ -11,6 +11,9 @@ CFG = os.path.join(DATA, "config.json")
 STATE = os.path.join(DATA, "state.json")
 STATUS = os.path.join(DATA, "status.json")
 LOG = os.path.join(DATA, "happsplit.log")
+# запускатель «только с VPN» лежит там, куда пишет только администратор: на него указывает реестр IFEO
+PROGRAM_DIR = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "HappSplit")
+LAUNCHER = os.path.join(PROGRAM_DIR, "HappSplit-Launch.exe")
 
 ROUTES = ("default", "direct", "vpn")
 MODES = ("vpn", "direct")
@@ -70,11 +73,14 @@ def validate(cfg):
         route = a.get("route", "default")
         if route not in ROUTES:
             raise ValueError(f"неверный маршрут у {p}")
-        ks = bool(a.get("killswitch", False)) and route != "direct"
+        need = bool(a.get("require_vpn", False))
+        if need:  # «только с VPN» = через VPN + kill switch + не запускать без туннеля
+            route = "vpn"
+        ks = (bool(a.get("killswitch", False)) or need) and route != "direct"
         if p.lower() not in seen:
             seen.add(p.lower())
             apps.append({"path": p, "name": str(a.get("name") or ntpath.basename(p))[:100],
-                         "route": route, "killswitch": ks})
+                         "route": route, "killswitch": ks, "require_vpn": need})
     out["apps"] = apps
     hosts = []
     for h in cfg.get("hosts", []):

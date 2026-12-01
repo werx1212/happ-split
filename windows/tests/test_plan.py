@@ -31,6 +31,12 @@ class ConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 C.clean_exe(bad)
 
+    def test_require_vpn(self):
+        c = cfg(apps=[{"path": APP, "route": "direct", "killswitch": False, "require_vpn": True}])
+        a = c["apps"][0]
+        self.assertEqual((a["route"], a["killswitch"], a["require_vpn"]), ("vpn", True, True))
+        self.assertFalse(C.needs_driver(c))
+
     def test_direct_drops_ks_and_needs_driver(self):
         c = cfg(apps=[{"path": APP, "route": "direct", "killswitch": True}])
         self.assertFalse(c["apps"][0]["killswitch"])

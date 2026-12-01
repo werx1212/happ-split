@@ -3,8 +3,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
+import sys
 import time
 
 from . import config as C
@@ -102,6 +104,12 @@ def sync(cfg, resolve=True):
     if gen != state.get("fw_gen"):
         ps(script)
         state["fw_gen"] = gen
+    # «только с VPN»: запускатель и фильтры IFEO
+    if any(a.get("require_vpn") for a in cfg["apps"]) or state.get("ifeo"):
+        if any(a.get("require_vpn") for a in cfg["apps"]):
+            ensure_launcher()
+        from . import ifeo
+        state["ifeo"] = ifeo.sync(cfg, state.get("ifeo", []), C.LAUNCHER)
     C.save_json(C.STATE, state)
 
     status = {"time": time.time(), "tun_up": net["tun"] is not None, "tun": net["tun_alias"],
@@ -117,7 +125,42 @@ def off():
     if script:
         ps(script)
     ps(P.ps_remove_firewall())
+    if state.get("ifeo"):
+        from . import ifeo
+        for p in state["ifeo"]:
+            ifeo.unregister(p)
     C.save_json(C.STATE, {"resolved": state.get("resolved", {})})
+
+
+def bundled_launcher():
+    """HappSplit-Launch.exe, вложенный в основной .exe при сборке."""
+    base = getattr(sys, "_MEIPASS", None)
+    p = os.path.join(base, "HappSplit-Launch.exe") if base else None
+    return p if p and os.path.isfile(p) else None
+
+
+def ensure_launcher():
+    """Положить запускатель в Program Files (туда пишет только администратор)."""
+    src = bundled_launcher()
+    if src is None:
+        if os.path.isfile(C.LAUNCHER):
+            return
+        raise RuntimeError("Не найден HappSplit-Launch.exe — «Только с VPN» работает только в собранной версии")
+    if os.path.isfile(C.LAUNCHER) and _same(src, C.LAUNCHER):
+        return
+    os.makedirs(C.PROGRAM_DIR, exist_ok=True)
+    tmp = C.LAUNCHER + ".new"
+    shutil.copyfile(src, tmp)
+    try:
+        os.replace(tmp, C.LAUNCHER)
+    except PermissionError:
+        # запускатель сейчас работает (следит за приложением) — заменим при следующем применении
+        os.remove(tmp)
+
+
+def _same(a, b):
+    import filecmp
+    return filecmp.cmp(a, b, shallow=False)
 
 
 TASK = "HappSplit"
