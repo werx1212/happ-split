@@ -307,17 +307,20 @@ private fun AddSubDialog(close: () -> Unit) {
     var msg by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { if (!busy) close() },
-        title = { Text(t("Подписка", "Subscription")) },
+        title = { Text(t("Подписка или серверы", "Subscription or servers")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(t("Вставьте ссылку на подписку (https://…). Обычно её дают в боте или личном кабинете провайдера.",
                     "Paste your subscription link (https://…)."), fontSize = 13.sp)
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text("https://…") })
+                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), maxLines = 4,
+                    placeholder = { Text("https://…  /  vless://…") })
                 TextButton(onClick = {
                     val cm = ctx.getSystemService(ClipboardManager::class.java)
                     cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { url = it.trim() }
                 }) { Text(t("Вставить из буфера", "Paste from clipboard")) }
+                Text(t("Можно вставить и сами серверы: ссылки vless://, vmess://, trojan://, ss:// — по одной или списком.",
+                    "You can also paste server links (vless://, vmess://, trojan://, ss://)."), fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 msg?.let { Text(it, color = Bad, fontSize = 13.sp) }
             }
         },
@@ -326,7 +329,12 @@ private fun AddSubDialog(close: () -> Unit) {
                 busy = true
                 msg = null
                 scope.launch {
-                    runCatching { Actions.updateSubscription(url) }
+                    val text = url.trim()
+                    val isLinks = Regex("^(vless|vmess|trojan|ss|hysteria2|hy2|tuic)://", RegexOption.MULTILINE).containsMatchIn(text)
+                    runCatching {
+                        if (isLinks) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Actions.importLinks(text) }
+                        else Actions.updateSubscription(text)
+                    }
                         .onSuccess { close(); runCatching { Actions.pingAll() } }
                         .onFailure { msg = it.message }
                     busy = false
@@ -365,7 +373,7 @@ private fun ServersScreen() {
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showAdd = true }) { Text(t("Подписка…", "Subscription…")) }
+                OutlinedButton(onClick = { showAdd = true }) { Text(t("Добавить…", "Add…")) }
                 OutlinedButton(enabled = !busy && status == Status.Stopped, onClick = {
                     busy = true
                     scope.launch { Actions.pingAll(); busy = false }

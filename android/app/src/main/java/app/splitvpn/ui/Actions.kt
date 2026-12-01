@@ -29,11 +29,27 @@ object Actions {
         Store.update { s ->
             val keep = s.selected?.takeIf { id -> info.servers.any { it.id == id && it.outbound != null } }
             s.copy(
-                subUrl = url.trim(), subUpdated = System.currentTimeMillis(), servers = info.servers,
+                subUrl = url.trim(), subUpdated = System.currentTimeMillis(),
+                servers = s.servers.filter { it.id.startsWith("m") } + info.servers,
                 selected = keep ?: info.servers.firstOrNull { it.outbound != null }?.id,
             )
         }
         info.servers.size
+    }
+
+    /** Серверы, вставленные вручную: ссылки vless://, vmess://… (по одной на строку) или base64-список. */
+    fun importLinks(text: String): Int {
+        val servers = Subscription.parseBody(text)
+        if (Subscription.isPlaceholder(servers)) throw IllegalStateException("В тексте нет настоящих серверов")
+        Store.update { s ->
+            val manual = (s.servers.filter { it.link.isNotEmpty() && it.id.startsWith("m") } + servers.map { it.copy(id = "m" + it.id) })
+                .distinctBy { it.id }
+            val others = s.servers.filterNot { it.id.startsWith("m") }
+            val all = manual + others
+            s.copy(servers = all, selected = s.selected?.takeIf { id -> all.any { it.id == id && it.outbound != null } }
+                ?: all.firstOrNull { it.outbound != null }?.id)
+        }
+        return servers.count { it.outbound != null }
     }
 
     /** TCP-пинг до серверов (время установки соединения). */
