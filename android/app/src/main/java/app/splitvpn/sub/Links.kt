@@ -101,8 +101,9 @@ object Links {
         put("server_port", u.port.takeIf { it > 0 } ?: 443)
     }
 
+    // JsonObject + необязательные поля (null — пропустить). Через toMutableMap, чтобы не вызвать сам себя.
     private operator fun JsonObject.plus(extra: Map<String, JsonElement?>): JsonObject =
-        JsonObject(this + extra.filterValues { it != null }.mapValues { it.value!! })
+        JsonObject(toMutableMap().apply { extra.forEach { (k, v) -> if (v != null) put(k, v) } })
 
     private fun vless(line: String): Parsed {
         val u = Uri.parse(line)
