@@ -1,8 +1,33 @@
 #!/bin/bash
 # happsplit launch: запускает приложение с нужной группой (vpndirect / vpnforce / vpnonly / vpnautoks)
+# и не запускает приложения с галочкой «Только с VPN», пока туннель Happ не поднят.
 orig="$1"; real="$2"; shift 2
 args=("$@")
-grp=$(/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig" 2>/dev/null)
+grp=""; tun=""; need=0; name=""
+while IFS='=' read -r k v; do
+    case "$k" in
+        group) grp="$v" ;;
+        tun) tun="$v" ;;
+        require_vpn) need="$v" ;;
+        name) name="$v" ;;
+    esac
+done < <(/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig" 2>/dev/null)
+
+if [ "$need" = 1 ]; then
+    state=$(cat "/sys/class/net/$tun/operstate" 2>/dev/null)
+    if [ -z "$state" ] || [ "$state" = down ]; then
+        [ -n "$name" ] || { name=$(basename "${orig#desktop:}"); name="${name%.desktop}"; }
+        /usr/bin/python3 -I /usr/local/lib/happsplit/notice.py novpn "$name" 2>/dev/null \
+            || notify-send -u critical -i network-vpn-disconnected "Happ Split" \
+                "Нельзя открыть «$name» без VPN. См. настройки Happ Split." 2>/dev/null \
+            || echo "Happ Split: нельзя открыть «$name» без VPN" >&2
+        exit 1
+    fi
+fi
+
+# метка для трея: по ней он находит процессы «только с VPN», если VPN упал
+[ "$need" = 1 ] && export HAPPSPLIT_APP="$orig"
+
 if [ -n "$grp" ] && [ "$(id -gn)" != "$grp" ]; then
     # Flatpak: FUSE-папка порталов документов (/run/user/UID/doc) пускает только процессы
     # с основной группой пользователя, а у нас она другая — bwrap падает и приложение не открывается.

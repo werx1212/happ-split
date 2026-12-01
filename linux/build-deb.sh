@@ -9,7 +9,7 @@ L="$ROOT/usr/local/lib/happsplit"
 install -d "$L" "$ROOT/DEBIAN" "$ROOT/usr/lib/systemd/system" "$ROOT/usr/share/applications" \
     "$ROOT/usr/share/polkit-1/actions" "$ROOT/etc/xdg/autostart" "$ROOT/etc/NetworkManager/dispatcher.d" \
     "$ROOT/usr/share/doc/happsplit"
-install -m 755 helper.py launch gui.py tray.py happsplitd.py happsplit-helper "$L/"
+install -m 755 helper.py launch gui.py tray.py notice.py happsplitd.py happsplit-helper "$L/"
 install -m 644 common.py "$L/"
 install -m 644 happsplit.service happsplit.timer happsplit-boot.service happsplitd.service "$ROOT/usr/lib/systemd/system/"
 install -m 644 happsplit.desktop "$ROOT/usr/share/applications/"

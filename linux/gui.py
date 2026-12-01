@@ -31,6 +31,11 @@ Happ держит туннель (интерфейс happ-xray). Это окно
   • Обычные программы оборачиваются (файл заменяется маленьким скриптом). Flatpak, Snap, AppImage
     и программы из домашней папки настраиваются через свой ярлык в меню — запускайте их из меню.
   • Если программа сама обновилась и затёрла обёртку, она восстанавливается автоматически.
+  • Только с VPN (галочка): приложение не откроется, пока туннель Happ не включён, — появится
+    уведомление. Заодно включаются маршрут «Через VPN» и kill switch: если VPN упадёт у уже
+    открытого приложения, у него пропадёт интернет.
+  • Flatpak-приложения под Happ Split запускаются без портала документов: файлы из домашней
+    папки доступны как обычно, но перетаскивание файлов из других песочниц может не работать.
 
 DNS через VPN (галочка вверху): системный DNS (systemd-resolved) спрашивает 1.1.1.1 через туннель,
 а не роутер/провайдера. Так провайдер не видит, какие сайты открывают приложения «через VPN».
@@ -167,19 +172,22 @@ class Win(Gtk.Window):
                 route, ks = OLD_CATS.get(a["category"], ("default", False))
             else:
                 route, ks = a.get("route", "default"), bool(a.get("killswitch", False))
-            self.add_row(a.get("name", ""), a["path"], route, ks)
+            self.add_row(a.get("name", ""), a["path"], route, ks, bool(a.get("require_vpn")))
         self.hosts_store.clear()
         for h in cfg.get("hosts", []):
             self.hosts_store.append([h])
 
     # --- вкладки ---
     # колонки: 0 имя, 1 ключ (путь или desktop:id), 2 маршрут (подпись), 3 kill switch, 4 галочка активна, 5 показ
-    def add_row(self, name, path, route, ks):
+    def add_row(self, name, path, route, ks, need=False):
+        if need:
+            route, ks = "vpn", True
         self.apps_store.append([name, path, label_of(ROUTES, route), ks and route != "direct",
-                                route != "direct", show_path(path)])
+                                route != "direct" and not need, show_path(path), need])
 
     def apps_page(self):
-        self.apps_store = Gtk.ListStore(str, str, str, bool, bool, str)
+        # колонки: 0 имя, 1 ключ, 2 маршрут, 3 kill switch, 4 галочка KS активна, 5 показ, 6 только с VPN
+        self.apps_store = Gtk.ListStore(str, str, str, bool, bool, str, bool)
         tv = self.apps_view = Gtk.TreeView(model=self.apps_store)
         for i, title in ((0, "Приложение"), (5, "Файл")):
             col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
@@ -192,6 +200,12 @@ class Win(Gtk.Window):
         tg = Gtk.CellRendererToggle()
         tg.connect("toggled", self.on_ks)
         tv.append_column(Gtk.TreeViewColumn("Kill switch", tg, active=3, activatable=4, sensitive=4))
+        tn = Gtk.CellRendererToggle()
+        tn.connect("toggled", self.on_need)
+        col = Gtk.TreeViewColumn("Только с VPN", tn, active=6)
+        tv.append_column(col)
+        col.get_button().set_tooltip_text("Не запускать приложение, пока туннель Happ не включён "
+                                          "(заодно маршрут «Через VPN» и kill switch)")
         sw = Gtk.ScrolledWindow(vexpand=True)
         sw.add(tv)
 
@@ -272,9 +286,21 @@ class Win(Gtk.Window):
         row = self.apps_store[path]
         row[2] = label
         direct = key_of(ROUTES, label) == "direct"
+        if direct:
+            row[6] = False  # «только с VPN» и «напрямую» несовместимы
+        elif row[6]:
+            row[2] = label_of(ROUTES, "vpn")
+            return
         row[4] = not direct
         if direct:
             row[3] = False
+
+    def on_need(self, renderer, path):
+        row = self.apps_store[path]
+        row[6] = not row[6]
+        if row[6]:
+            row[2], row[3] = label_of(ROUTES, "vpn"), True
+        row[4] = not row[6]
 
     def on_ks(self, renderer, path):
         row = self.apps_store[path]
@@ -354,7 +380,8 @@ class Win(Gtk.Window):
             "mode": self.mode.get_active_id() or "vpn",
             "tun": self.cfg.get("tun", "happ-xray"),
             "dns_vpn": self.dns_vpn.get_active(),
-            "apps": [{"name": r[0], "path": r[1], "route": key_of(ROUTES, r[2]), "killswitch": r[3]}
+            "apps": [{"name": r[0], "path": r[1], "route": key_of(ROUTES, r[2]), "killswitch": r[3],
+                      "require_vpn": r[6]}
                      for r in self.apps_store],
             "hosts": [r[0] for r in self.hosts_store],
         }

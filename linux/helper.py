@@ -190,12 +190,16 @@ def validate(cfg):
             route, ks = a.get("route", "default"), bool(a.get("killswitch", False))
         if route not in ROUTES:
             raise ValueError(f"неверный маршрут у {p}")
+        need = bool(a.get("require_vpn", False))
+        if need:
+            # «только с VPN» = через VPN + kill switch + не запускать без туннеля
+            route, ks = "vpn", True
         if route == "direct":
             ks = False
         if p not in seen:
             seen.add(p)
             apps.append({"path": p, "name": str(a.get("name", os.path.basename(p)))[:100],
-                         "route": route, "killswitch": ks})
+                         "route": route, "killswitch": ks, "require_vpn": need})
     out["apps"] = apps
     hosts = []
     for h in cfg.get("hosts", []):
@@ -537,17 +541,30 @@ def apply(path):
 # ---------- прочее ----------
 
 def group_of(path):
+    """Для launch: строки group=…, tun=…, require_vpn=0/1 (без eval, разбираются построчно)."""
     cfg = load_json(CFG, {})
     try:
         cfg = validate(cfg)
     except (ValueError, KeyError, TypeError, AttributeError):
         return
+    if not cfg["enabled"]:
+        return
     for a in cfg["apps"]:
         if a["path"] == path:
-            name = GROUPS.get((a["route"], a["killswitch"]))
-            if name:
-                print(name)
+            print("group=" + (GROUPS.get((a["route"], a["killswitch"])) or ""))
+            print("tun=" + cfg["tun"])
+            print("require_vpn=" + ("1" if a.get("require_vpn") else "0"))
+            print("name=" + a["name"].replace("\n", " "))
             return
+
+
+def tun_up(tun):
+    """Туннель есть и поднят (интерфейс существует и не в состоянии down)."""
+    try:
+        with open(f"/sys/class/net/{tun}/operstate") as f:
+            return f.read().strip() != "down"
+    except OSError:
+        return False
 
 
 def status():
@@ -560,7 +577,7 @@ def status():
     broken = [p for p in load_json(STATE + "/wrapped.json", []) if not is_our_wrapper(p)]
     stats = load_json(RUN + "/stats.json", {})
     print(json.dumps({
-        "tun_up": os.path.exists(f"/sys/class/net/{tun}"),
+        "tun_up": tun_up(tun) if IFACE_RE.match(str(tun)) else False,
         "rules_active": f"fwmark {MARK}" in rules,
         "wan": detect_wan(tun)[0],
         "enabled": cfg.get("enabled", True),

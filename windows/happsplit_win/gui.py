@@ -32,6 +32,12 @@ HELP = """Happ держит туннель. Это окно решает, как
   • Дополнительно маршрут «Напрямую» для приложений и режим «Всё напрямую, кроме выбранного».
   • Драйвер подписан, но некоторые антивирусы его не любят. Нагрузка на процессор выше.
 
+Только с VPN (кнопка у приложения): программа не откроется, пока туннель Happ не включён — появится окно
+«Нельзя открыть без VPN». Заодно включаются маршрут «Через VPN» и kill switch. Если VPN выключится,
+когда программа уже открыта, у неё пропадёт интернет и появится вопрос, закрыть ли её.
+Работает при запуске любым способом (ярлык, меню Пуск, двойной щелчок): Windows сначала запускает
+HappSplit-Launch.exe (настройка «Image File Execution Options» для этого файла).
+
 Фоновая задача HappSplit (Планировщик заданий, от SYSTEM) запускается при загрузке и раз в 10 секунд
 поддерживает правила в актуальном состоянии; домены переразрешаются каждые 2 минуты.
 Правила брандмауэра сохраняются после перезагрузки, поэтому kill switch действует сразу.
@@ -104,15 +110,15 @@ class App(tk.Tk):
     # --- вкладки ---
     def apps_page(self, parent):
         f = ttk.Frame(parent, padding=6)
-        cols = ("name", "path", "route", "ks")
+        cols = ("name", "path", "route", "ks", "need")
         tv = self.apps = ttk.Treeview(f, columns=cols, show="headings", selectmode="browse")
         for c, t, w in (("name", "Приложение", 160), ("path", "Файл", 360), ("route", "Маршрут", 110),
-                        ("ks", "Kill switch", 90)):
+                        ("ks", "Kill switch", 80), ("need", "Только с VPN", 100)):
             tv.heading(c, text=t)
             tv.column(c, width=w)
         tv.pack(fill="both", expand=True)
         for a in self.cfg["apps"]:
-            self.add_row(a["name"], a["path"], a["route"], a["killswitch"])
+            self.add_row(a["name"], a["path"], a["route"], a["killswitch"], a.get("require_vpn", False))
         row = ttk.Frame(f)
         row.pack(fill="x", pady=(6, 0))
         ttk.Button(row, text="Добавить .exe…", command=self.add_exe).pack(side="left")
@@ -122,6 +128,7 @@ class App(tk.Tk):
         self.route_box.pack(side="left")
         self.route_box.bind("<<ComboboxSelected>>", self.on_route)
         ttk.Button(row, text="Kill switch вкл/выкл", command=self.on_ks).pack(side="left", padx=4)
+        ttk.Button(row, text="Только с VPN вкл/выкл", command=self.on_need).pack(side="left")
         tv.bind("<<TreeviewSelect>>", self.on_select)
         return f
 
@@ -163,8 +170,11 @@ class App(tk.Tk):
         return t
 
     # --- приложения ---
-    def add_row(self, name, path, route, ks):
-        self.apps.insert("", "end", values=(name, path, label_of(ROUTES, route), "да" if ks else ""))
+    def add_row(self, name, path, route, ks, need=False):
+        if need:
+            route, ks = "vpn", True
+        self.apps.insert("", "end", values=(name, path, label_of(ROUTES, route), "да" if ks else "",
+                                            "да" if need else ""))
 
     def add_exe(self):
         path = filedialog.askopenfilename(title="Программа", filetypes=[("Программы", "*.exe")])
@@ -195,7 +205,9 @@ class App(tk.Tk):
         v = list(self.apps.item(sel[0])["values"])
         v[2] = self.route_box.get()
         if key_of(ROUTES, v[2]) == "direct":
-            v[3] = ""
+            v[3] = v[4] = ""  # «только с VPN» и «напрямую» несовместимы
+        elif v[4]:
+            v[2] = label_of(ROUTES, "vpn")
         self.apps.item(sel[0], values=v)
 
     def on_ks(self):
@@ -203,15 +215,26 @@ class App(tk.Tk):
         if not sel:
             return
         v = list(self.apps.item(sel[0])["values"])
-        if key_of(ROUTES, v[2]) != "direct":
+        if key_of(ROUTES, v[2]) != "direct" and not v[4]:
             v[3] = "" if v[3] else "да"
             self.apps.item(sel[0], values=v)
+
+    def on_need(self):
+        sel = self.apps.selection()
+        if not sel:
+            return
+        v = list(self.apps.item(sel[0])["values"])
+        v[4] = "" if v[4] else "да"
+        if v[4]:
+            v[2], v[3] = label_of(ROUTES, "vpn"), "да"
+        self.apps.item(sel[0], values=v)
 
     # --- действия ---
     def collect(self):
         return {"enabled": self.enabled.get(), "mode": key_of(MODES, self.mode.get()),
                 "driver": self.driver.get(), "tun": self.cfg.get("tun", ""),
-                "apps": [{"name": v[0], "path": v[1], "route": key_of(ROUTES, v[2]), "killswitch": v[3] == "да"}
+                "apps": [{"name": v[0], "path": v[1], "route": key_of(ROUTES, v[2]), "killswitch": v[3] == "да",
+                          "require_vpn": v[4] == "да"}
                          for v in (self.apps.item(i)["values"] for i in self.apps.get_children())],
                 "hosts": list(self.hosts.get(0, "end"))}
 

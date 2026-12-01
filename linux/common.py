@@ -231,5 +231,31 @@ def processes():
     return sorted(out, key=lambda x: (x[2], x[1].lower(), x[0]))
 
 
+def require_vpn_running(cfg):
+    """Запущенные приложения «только с VPN». -> {ключ приложения: (имя, [pid])}.
+
+    launch помечает такие процессы переменной окружения HAPPSPLIT_APP; её наследуют дочерние процессы.
+    """
+    apps = {a["path"]: a.get("name") or a["path"] for a in cfg.get("apps", []) if a.get("require_vpn")}
+    out = {}
+    if not apps:
+        return out
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = f.read().split(b"\0")
+        except OSError:
+            continue
+        for item in env:
+            if item.startswith(b"HAPPSPLIT_APP="):
+                key = item[len(b"HAPPSPLIT_APP="):].decode(errors="replace")
+                if key in apps:
+                    out.setdefault(key, (apps[key], []))[1].append(int(pid))
+                break
+    return out
+
+
 def shell_join(args):
     return " ".join(shlex.quote(a) for a in args)

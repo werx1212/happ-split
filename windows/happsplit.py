@@ -23,6 +23,8 @@ def main():
     elif arg == "--uninstall":
         S.remove_task()
         S.off()
+        import shutil
+        shutil.rmtree(C.PROGRAM_DIR, ignore_errors=True)
     else:
         from happsplit_win import gui
         gui.main()
