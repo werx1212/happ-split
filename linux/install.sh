@@ -8,11 +8,15 @@ for c in nft ip pkexec sg dpkg-divert python3; do
 done
 python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Notify", "0.7"); from gi.repository import Gtk, Notify' 2>/dev/null \
     || { echo "Нужны: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7"; exit 1; }
+python3 -c 'from PySide6.QtWidgets import QApplication' 2>/dev/null \
+    || echo "Для нового окна поставьте: sudo apt install python3-pyside6.qtwidgets (без него откроется прежнее окно)"
 python3 -c 'import gi; gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev/null \
     || echo "Совет: для значка в трее GNOME/KDE поставьте gir1.2-ayatanaappindicator3-0.1"
 install -d -m 755 /usr/local/lib/happsplit /etc/happsplit /var/lib/happsplit
 install -m 755 helper.py launch gui.py tray.py notice.py happsplitd.py happsplit-helper /usr/local/lib/happsplit/
-install -m 644 common.py /usr/local/lib/happsplit/
+install -m 644 common.py qt_backend.py gui_gtk.py /usr/local/lib/happsplit/
+install -d -m 755 /usr/local/lib/happsplit/happsplit_ui
+install -m 644 ../ui/happsplit_ui/*.py /usr/local/lib/happsplit/happsplit_ui/
 install -m 644 happsplit.desktop /usr/share/applications/
 install -m 644 org.happsplit.helper.policy /usr/share/polkit-1/actions/
 install -m 644 happsplit-tray.desktop /etc/xdg/autostart/

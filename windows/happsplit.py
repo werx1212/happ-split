@@ -6,7 +6,10 @@
   HappSplit.exe --off        снять все правила
   HappSplit.exe --uninstall  снять правила и удалить фоновую задачу
 """
+import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ui"))
 
 from happsplit_win import config as C
 from happsplit_win import system as S
@@ -26,8 +29,14 @@ def main():
         import shutil
         shutil.rmtree(C.PROGRAM_DIR, ignore_errors=True)
     else:
-        from happsplit_win import gui
-        gui.main()
+        try:
+            from happsplit_ui import window
+            from happsplit_win.qt_backend import WindowsBackend
+        except ImportError:  # без PySide6 — прежнее окно на tkinter
+            from happsplit_win import gui
+            gui.main()
+        else:
+            sys.exit(window.run(WindowsBackend()))
 
 
 if __name__ == "__main__":

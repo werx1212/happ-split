@@ -10,7 +10,9 @@ install -d "$L" "$ROOT/DEBIAN" "$ROOT/usr/lib/systemd/system" "$ROOT/usr/share/a
     "$ROOT/usr/share/polkit-1/actions" "$ROOT/etc/xdg/autostart" "$ROOT/etc/NetworkManager/dispatcher.d" \
     "$ROOT/usr/share/doc/happsplit"
 install -m 755 helper.py launch gui.py tray.py notice.py happsplitd.py happsplit-helper "$L/"
-install -m 644 common.py "$L/"
+install -m 644 common.py qt_backend.py gui_gtk.py "$L/"
+install -d "$L/happsplit_ui"
+install -m 644 ../ui/happsplit_ui/*.py "$L/happsplit_ui/"
 install -m 644 happsplit.service happsplit.timer happsplit-boot.service happsplitd.service "$ROOT/usr/lib/systemd/system/"
 install -m 644 happsplit.desktop "$ROOT/usr/share/applications/"
 install -m 644 org.happsplit.helper.policy "$ROOT/usr/share/polkit-1/actions/"
@@ -25,7 +27,7 @@ Version: $VER
 Architecture: all
 Maintainer: werx1212 <61749374+werx1212@users.noreply.github.com>
 Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-notify-0.7, nftables, iproute2, pkexec | policykit-1
-Recommends: gir1.2-ayatanaappindicator3-0.1, network-manager
+Recommends: python3-pyside6.qtwidgets, gir1.2-ayatanaappindicator3-0.1, network-manager
 Section: net
 Priority: optional
 Homepage: https://github.com/werx1212/happ-split

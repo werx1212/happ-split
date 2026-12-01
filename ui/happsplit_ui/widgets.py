@@ -41,17 +41,24 @@ class Switch(QAbstractButton):
 
     def __init__(self, checked=False, parent=None):
         super().__init__(parent)
-        self.setCheckable(True)
-        self.setChecked(checked)
-        self.setCursor(Qt.PointingHandCursor)
         self._pos = 1.0 if checked else 0.0
         self._anim = QPropertyAnimation(self, b"pos", self)
         self._anim.setDuration(120)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setCursor(Qt.PointingHandCursor)
         self.toggled.connect(self._animate)
 
     def sizeHint(self):
         return QSize(40, 22)
+
+    def checkStateSet(self):
+        # setChecked без сигналов (при заполнении окна) — сразу в нужное положение, без анимации
+        super().checkStateSet()
+        if self._anim.state() != QPropertyAnimation.Running:
+            self._pos = 1.0 if self.isChecked() else 0.0
+            self.update()
 
     def _animate(self, on):
         self._anim.stop()
@@ -71,11 +78,11 @@ class Switch(QAbstractButton):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(1, 1, self.width() - 2, self.height() - 2)
-        off = QColor(COLORS.get("border", "#ccc"))
-        on = QColor(COLORS.get("accent", "#2f6fed"))
         if not self.isEnabled():
-            on = off
+            p.setOpacity(0.45)
+        r = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        off = QColor(COLORS.get("faint", "#999"))
+        on = QColor(COLORS.get("accent", "#2f6fed"))
         track = QColor(off.red() + (on.red() - off.red()) * self._pos,
                        off.green() + (on.green() - off.green()) * self._pos,
                        off.blue() + (on.blue() - off.blue()) * self._pos)

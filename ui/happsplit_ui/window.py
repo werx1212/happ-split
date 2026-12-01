@@ -683,6 +683,8 @@ class Settings(QDialog):
         lay.addWidget(W.label("Сохраните набор настроек, например «Дом» и «Работа», и переключайтесь между ними.",
                               "muted", wrap=True))
         self.prof = QComboBox()
+        self.prof.setMinimumWidth(130)
+        self.prof.setPlaceholderText("нет профилей")
         self.fill_profiles()
         load = W.button("Загрузить")
         save = W.button("Сохранить как…")
