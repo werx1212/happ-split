@@ -29,7 +29,7 @@ Happ держит туннель (интерфейс `happ-xray`). Happ Split р
 
 Или из исходников:
 
-    sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-ayatanaappindicator3-0.1
+    sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 gir1.2-ayatanaappindicator3-0.1 python3-pyside6.qtwidgets
     cd linux && sudo ./install.sh
 
 Запуск: меню приложений → «Happ Split». Значок в трее запускается автоматически при входе.

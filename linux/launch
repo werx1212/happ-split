@@ -25,8 +25,8 @@ if [ "$need" = 1 ]; then
     fi
 fi
 
-# метка для трея: по ней он находит процессы «только с VPN», если VPN упал
-[ "$need" = 1 ] && export HAPPSPLIT_APP="$orig"
+# метка: по ней окно показывает активность программы, а трей находит процессы «только с VPN», если VPN упал
+[ -n "$tun" ] && export HAPPSPLIT_APP="$orig"
 
 if [ -n "$grp" ] && [ "$(id -gn)" != "$grp" ]; then
     # Flatpak: FUSE-папка порталов документов (/run/user/UID/doc) пускает только процессы

@@ -3,6 +3,6 @@ Type=Application
 Name=Happ Split (трей)
 Comment=Значок Happ Split в трее и уведомления
 Exec=/usr/bin/python3 /usr/local/lib/happsplit/tray.py
-Icon=network-vpn
+Icon=happsplit
 Terminal=false
 X-GNOME-Autostart-enabled=true
