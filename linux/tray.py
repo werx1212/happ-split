@@ -5,6 +5,7 @@
 блокировать соединения, позволяет быстро сменить режим, профиль и открыть настройки.
 """
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -144,6 +145,7 @@ class Tray:
             if prev["tun_up"] and not tun:
                 self.notify("Туннель Happ упал",
                             "Приложения с kill switch остались без интернета, остальные идут напрямую.", True)
+                self.ask_close()
             elif not prev["tun_up"] and tun:
                 self.notify("Туннель Happ снова работает", "Трафик идёт по настройкам Happ Split.")
             if s.get("broken_wrappers") and not prev.get("broken_wrappers"):
@@ -159,6 +161,33 @@ class Tray:
                             "Приложение с kill switch пытается выйти в сеть мимо VPN.", True)
                 self.last_block_note = time.time()
             self.blocked_seen = blocked
+
+    def ask_close(self):
+        """VPN упал: приложения «только с VPN» уже без интернета — спросить, закрыть ли их."""
+        try:
+            running = common.require_vpn_running(helper.validate(common.load_cfg()))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return
+        if not running:
+            return
+        names = ", ".join(f"«{name}»" for name, _ in running.values())
+        d = Gtk.MessageDialog(message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.NONE,
+                              text="VPN выключился")
+        d.format_secondary_text(f"{names} работают только с VPN. Сейчас у них нет интернета.\n\n"
+                                "Закрыть их?")
+        d.set_title("Happ Split")
+        d.set_keep_above(True)
+        d.add_button("Оставить открытыми", Gtk.ResponseType.NO)
+        d.add_button("Закрыть", Gtk.ResponseType.YES)
+        d.set_default_response(Gtk.ResponseType.NO)
+        if d.run() == Gtk.ResponseType.YES:
+            for _name, pids in running.values():
+                for pid in pids:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except OSError:
+                        pass
+        d.destroy()
 
     # --- действия ---
     def change(self, **kw):

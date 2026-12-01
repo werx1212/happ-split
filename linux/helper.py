@@ -554,6 +554,7 @@ def group_of(path):
             print("group=" + (GROUPS.get((a["route"], a["killswitch"])) or ""))
             print("tun=" + cfg["tun"])
             print("require_vpn=" + ("1" if a.get("require_vpn") else "0"))
+            print("name=" + a["name"].replace("\n", " "))
             return
 
 

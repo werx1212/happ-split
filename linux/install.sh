@@ -11,7 +11,7 @@ python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Not
 python3 -c 'import gi; gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev/null \
     || echo "Совет: для значка в трее GNOME/KDE поставьте gir1.2-ayatanaappindicator3-0.1"
 install -d -m 755 /usr/local/lib/happsplit /etc/happsplit /var/lib/happsplit
-install -m 755 helper.py launch gui.py tray.py happsplitd.py happsplit-helper /usr/local/lib/happsplit/
+install -m 755 helper.py launch gui.py tray.py notice.py happsplitd.py happsplit-helper /usr/local/lib/happsplit/
 install -m 644 common.py /usr/local/lib/happsplit/
 install -m 644 happsplit.desktop /usr/share/applications/
 install -m 644 org.happsplit.helper.policy /usr/share/polkit-1/actions/

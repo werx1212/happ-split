@@ -47,7 +47,7 @@ class HelperTest(unittest.TestCase):
                           "printf '%s' " + shlex.quote(info))
         src = src.replace('exec sg "$grp" -c "$cmd"', 'echo "$cmd"; exit')
         src = src.replace('exec "$real" "${args[@]}"', 'echo "direct: $real ${args[*]}"')
-        src = src.replace("notify-send", "true")
+        src = src.replace("/usr/bin/python3 -I /usr/local/lib/happsplit/notice.py", "true")
         with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
             f.write(src)
         r = subprocess.run(["bash", f.name, *argv], capture_output=True, text=True)
