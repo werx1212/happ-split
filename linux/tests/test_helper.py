@@ -1,4 +1,5 @@
 import os
+import shlex
 import sys
 import unittest
 
@@ -37,20 +38,43 @@ class HelperTest(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "launch")) as f:
             self.assertNotIn("printf '%q", f.read())
 
-    def test_launch_flatpak(self):
-        """Под другой группой flatpak запускается без портала документов (иначе bwrap падает)."""
+    def run_launch(self, info, *argv):
+        """launch с подменённым helper (выдаёт info) и sg (печатает команду)."""
         import subprocess
         import tempfile
         src = open(os.path.join(os.path.dirname(__file__), "..", "launch")).read()
-        src = src.replace('/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig"', "echo vpnforce")
+        src = src.replace('/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig"',
+                          "printf '%s' " + shlex.quote(info))
         src = src.replace('exec sg "$grp" -c "$cmd"', 'echo "$cmd"; exit')
+        src = src.replace('exec "$real" "${args[@]}"', 'echo "direct: $real ${args[*]}"')
+        src = src.replace("notify-send", "true")
         with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
             f.write(src)
-        out = subprocess.run(["bash", f.name, "desktop:x", "/usr/bin/flatpak", "run", "org.x.App", "a'b"],
-                             capture_output=True, text=True).stdout.strip()
+        r = subprocess.run(["bash", f.name, *argv], capture_output=True, text=True)
         os.unlink(f.name)
+        return r.returncode, r.stdout.strip()
+
+    def test_launch_flatpak(self):
+        """Под другой группой flatpak запускается без портала документов (иначе bwrap падает)."""
+        rc, out = self.run_launch("group=vpnforce\ntun=lo\nrequire_vpn=0\n",
+                                  "desktop:x", "/usr/bin/flatpak", "run", "org.x.App", "a'b")
         self.assertEqual(out, "exec '/usr/bin/flatpak' 'run' '--no-documents-portal' 'org.x.App' 'a'\\''b'")
 
+    def test_launch_require_vpn(self):
+        # туннеля нет — приложение не запускается
+        rc, out = self.run_launch("group=vpnonly\ntun=nosuchtun0\nrequire_vpn=1\n", "/usr/bin/x", "/usr/bin/x.real")
+        self.assertEqual((rc, out), (1, ""))
+        # туннель есть (lo всегда поднят) — запускается с группой
+        rc, out = self.run_launch("group=vpnforce\ntun=lo\nrequire_vpn=1\n", "/usr/bin/x", "/usr/bin/x.real")
+        self.assertEqual((rc, out), (0, "exec '/usr/bin/x.real'"))
+        # приложения нет в настройках — запускается как обычно
+        rc, out = self.run_launch("", "/usr/bin/x", "/usr/bin/x.real", "a")
+        self.assertEqual(out, "direct: /usr/bin/x.real a")
+
+    def test_require_vpn_config(self):
+        cfg = h.validate({"apps": [{"path": "/usr/bin/x", "route": "direct", "require_vpn": True}]})
+        a = cfg["apps"][0]
+        self.assertEqual((a["route"], a["killswitch"], a["require_vpn"]), ("vpn", True, True))
 
 if __name__ == "__main__":
     unittest.main()
