@@ -1,73 +1,50 @@
 package app.splitvpn.ui
 
+import android.app.AppOpsManager
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Drawable
-import app.splitvpn.data.Store
-import app.splitvpn.sub.Subscription
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Process
+import app.splitvpn.data.HappRouting
+import app.splitvpn.data.Settings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.net.URL
 
-data class SubMeta(val title: String?, val used: Long?, val total: Long?, val expire: Long?)
-
 data class AppEntry(val pkg: String, val label: String, val system: Boolean, val icon: Drawable?)
+data class AppTraffic(val pkg: String, val label: String, val icon: Drawable?, val bytes: Long)
 
 object Actions {
-    var meta: SubMeta? = null
-
-    /** Загрузить подписку, сохранить серверы. Возвращает число серверов. */
-    suspend fun updateSubscription(url: String): Int = withContext(Dispatchers.IO) {
-        val info = Subscription.fetch(url)
-        meta = SubMeta(info.title, info.usedBytes, info.totalBytes, info.expire)
-        Store.update { s ->
-            val keep = s.selected?.takeIf { id -> info.servers.any { it.id == id && it.outbound != null } }
-            s.copy(
-                subUrl = url.trim(), subUpdated = System.currentTimeMillis(),
-                servers = s.servers.filter { it.id.startsWith("m") } + info.servers,
-                selected = keep ?: info.servers.firstOrNull { it.outbound != null }?.id,
-            )
-        }
-        info.servers.size
+    /** Пакет Happ на телефоне (ищем по известным именам и по названию). */
+    fun happPackage(ctx: Context): String? {
+        val pm = ctx.packageManager
+        listOf("com.happproxy", "su.happ.proxy", "com.happ.proxy").firstOrNull {
+            runCatching { pm.getPackageInfo(it, 0) }.isSuccess
+        }?.let { return it }
+        return pm.getInstalledApplications(0).firstOrNull {
+            pm.getApplicationLabel(it).toString().trim().equals("Happ", true)
+        }?.packageName
     }
 
-    /** Серверы, вставленные вручную: ссылки vless://, vmess://… (по одной на строку) или base64-список. */
-    fun importLinks(text: String): Int {
-        val servers = Subscription.parseBody(text)
-        if (Subscription.isPlaceholder(servers)) throw IllegalStateException("В тексте нет настоящих серверов")
-        Store.update { s ->
-            val manual = (s.servers.filter { it.link.isNotEmpty() && it.id.startsWith("m") } + servers.map { it.copy(id = "m" + it.id) })
-                .distinctBy { it.id }
-            val others = s.servers.filterNot { it.id.startsWith("m") }
-            val all = manual + others
-            s.copy(servers = all, selected = s.selected?.takeIf { id -> all.any { it.id == id && it.outbound != null } }
-                ?: all.firstOrNull { it.outbound != null }?.id)
-        }
-        return servers.count { it.outbound != null }
+    /** Отправить профиль маршрутизации в Happ. -> null если ок, иначе текст ошибки. */
+    fun sendToHapp(ctx: Context, s: Settings): String? = try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(HappRouting.deepLink(s))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        null
+    } catch (e: Exception) {
+        t("Happ не открылся: ", "Couldn't open Happ: ") + (e.message ?: "")
     }
 
-    /** TCP-пинг до серверов (время установки соединения). */
-    suspend fun pingAll() = coroutineScope {
-        val servers = Store.current.servers
-        val res = servers.map { s ->
-            async(Dispatchers.IO) {
-                s.id to runCatching {
-                    val t0 = System.nanoTime()
-                    Socket().use { it.connect(InetSocketAddress(s.host, s.port), 3000) }
-                    ((System.nanoTime() - t0) / 1_000_000).toInt()
-                }.getOrDefault(-1)
-            }
-        }.awaitAll().toMap()
-        Store.update { st -> st.copy(servers = st.servers.map { it.copy(ping = res[it.id] ?: it.ping) }) }
+    fun openHapp(ctx: Context) {
+        happPackage(ctx)?.let { p -> ctx.packageManager.getLaunchIntentForPackage(p)?.let { ctx.startActivity(it) } }
     }
 
-    /** Внешний IP и страна через трассировку Cloudflare (её не пускают напрямую правила провайдеров). */
+    /** Внешний IP и страна через трассировку Cloudflare. */
     suspend fun checkIp(): Pair<String, String?> = withContext(Dispatchers.IO) {
         val c = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection() as HttpURLConnection
         c.connectTimeout = 8000
@@ -80,15 +57,56 @@ object Actions {
 
     suspend fun listApps(ctx: Context): List<AppEntry> = withContext(Dispatchers.IO) {
         val pm = ctx.packageManager
-        pm.getInstalledApplications(0)
-            .filter { it.packageName != ctx.packageName }
-            .map {
-                AppEntry(
-                    it.packageName, pm.getApplicationLabel(it).toString(),
-                    (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && pm.getLaunchIntentForPackage(it.packageName) == null,
-                    runCatching { pm.getApplicationIcon(it) }.getOrNull(),
-                )
-            }
-            .sortedBy { it.label.lowercase() }
+        pm.getInstalledApplications(0).filter { it.packageName != ctx.packageName }.map {
+            AppEntry(
+                it.packageName, pm.getApplicationLabel(it).toString(),
+                (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && pm.getLaunchIntentForPackage(it.packageName) == null,
+                runCatching { pm.getApplicationIcon(it) }.getOrNull(),
+            )
+        }.sortedBy { it.label.lowercase() }
     }
+
+    fun hasUsageAccess(ctx: Context): Boolean {
+        val ops = ctx.getSystemService(AppOpsManager::class.java)
+        @Suppress("DEPRECATION")
+        val mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Трафик по приложениям (Wi-Fi + мобильный) за период. */
+    suspend fun traffic(ctx: Context, sinceMs: Long): List<AppTraffic> = withContext(Dispatchers.IO) {
+        val nsm = ctx.getSystemService(NetworkStatsManager::class.java)
+        val byUid = HashMap<Int, Long>()
+        for (type in listOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)) {
+            val stats = runCatching { nsm.querySummary(type, null, sinceMs, System.currentTimeMillis()) }.getOrNull() ?: continue
+            val b = NetworkStats.Bucket()
+            while (stats.hasNextBucket()) {
+                stats.getNextBucket(b)
+                byUid[b.uid] = (byUid[b.uid] ?: 0) + b.rxBytes + b.txBytes
+            }
+            stats.close()
+        }
+        val pm = ctx.packageManager
+        byUid.filter { it.value > 0 }.mapNotNull { (uid, bytes) ->
+            val pkg = pm.getPackagesForUid(uid)?.firstOrNull()
+            val info = pkg?.let { runCatching { pm.getApplicationInfo(it, 0) }.getOrNull() }
+            val label = info?.let { pm.getApplicationLabel(it).toString() } ?: when (uid) {
+                0, 1000 -> t("Система", "System")
+                -4 -> t("Удалённые приложения", "Removed apps")
+                -5 -> t("Точка доступа", "Hotspot")
+                else -> "uid $uid"
+            }
+            AppTraffic(pkg ?: "uid:$uid", label, info?.let { runCatching { pm.getApplicationIcon(it) }.getOrNull() }, bytes)
+        }.groupBy { it.label }.map { (_, v) -> v.first().copy(bytes = v.sumOf { it.bytes }) }
+            .sortedByDescending { it.bytes }
+    }
+}
+
+fun human(bytes: Long): String {
+    val kb = bytes / 1024.0
+    return when {
+        kb >= 1024 * 1024 -> "%.2f ГБ".format(kb / 1024 / 1024)
+        kb >= 1024 -> "%.1f МБ".format(kb / 1024)
+        else -> "%.0f КБ".format(kb)
+    }.let { if (L.lang == "en") it.replace("ГБ", "GB").replace("МБ", "MB").replace("КБ", "KB") else it }
 }

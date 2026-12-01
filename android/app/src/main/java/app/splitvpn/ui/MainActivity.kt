@@ -1,9 +1,11 @@
 package app.splitvpn.ui
 
 import android.Manifest
-import android.content.ClipboardManager
 import android.content.Intent
-import android.net.VpnService
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
@@ -34,14 +36,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.VpnKeyOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,9 +63,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,20 +84,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.splitvpn.BuildConfig
-import app.splitvpn.core.SplitVpnService
-import app.splitvpn.core.Status
-import app.splitvpn.core.VpnState
+import app.splitvpn.data.HappRouting
 import app.splitvpn.data.Presets
-import app.splitvpn.data.Server
 import app.splitvpn.data.Store
-import kotlinx.coroutines.delay
+import app.splitvpn.watch.WatchService
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Store.current.watchVpn) runCatching { WatchService.start(this) }
         setContent {
             val s by Store.state.collectAsState()
             L.set(s.lang)
@@ -105,9 +109,9 @@ class MainActivity : ComponentActivity() {
 
 private enum class Tab(val ru: String, val en: String, val icon: ImageVector) {
     Home("Главная", "Home", Icons.Filled.Home),
-    Servers("Серверы", "Servers", Icons.Filled.Dns),
-    Apps("Приложения", "Apps", Icons.Filled.Apps),
     Sites("Сайты", "Sites", Icons.Filled.Language),
+    Apps("Приложения", "Apps", Icons.Filled.Apps),
+    Traffic("Трафик", "Traffic", Icons.Filled.BarChart),
     Settings("Настройки", "Settings", Icons.Filled.Settings),
 }
 
@@ -129,10 +133,10 @@ private fun Root() {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                Tab.Home -> HomeScreen { tab = Tab.Servers }
-                Tab.Servers -> ServersScreen()
-                Tab.Apps -> AppsScreen()
+                Tab.Home -> HomeScreen { tab = it }
                 Tab.Sites -> SitesScreen()
+                Tab.Apps -> AppsScreen()
+                Tab.Traffic -> TrafficScreen()
                 Tab.Settings -> SettingsScreen()
             }
         }
@@ -157,392 +161,154 @@ private fun Section(title: String, sub: String? = null, content: @Composable () 
 
 @Composable
 private fun ScreenColumn(title: String, content: @Composable () -> Unit) {
-    LazyColumn(
-        Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold) }
         item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { content() } }
     }
 }
 
-private fun human(bytes: Long): String {
-    val gb = bytes / 1024.0 / 1024 / 1024
-    return if (gb >= 1) "%.1f ГБ".format(gb) else "%.0f МБ".format(bytes / 1024.0 / 1024)
+@Composable
+private fun Muted(text: String, size: Int = 13) =
+    Text(text, fontSize = size.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+/** Следим за VPN, пока экран открыт. */
+@Composable
+private fun rememberVpnUp(): Boolean {
+    val ctx = LocalContext.current
+    var up by remember { mutableStateOf(WatchService.vpnActive(ctx)) }
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { up = WatchService.vpnActive(ctx) }
+            override fun onLost(network: Network) { up = WatchService.vpnActive(ctx) }
+        }
+        cm.registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), cb,
+        )
+        onDispose { runCatching { cm.unregisterNetworkCallback(cb) } }
+    }
+    return up
 }
 
 // ---------- главная ----------
 
 @Composable
-private fun HomeScreen(openServers: () -> Unit) {
+private fun HomeScreen(go: (Tab) -> Unit) {
     val ctx = LocalContext.current
     val s by Store.state.collectAsState()
-    val status by VpnState.status.collectAsState()
-    val err by VpnState.error.collectAsState()
-    val scope = rememberCoroutineScope()
+    val up = rememberVpnUp()
     var ip by remember { mutableStateOf<String?>(null) }
-    var showAdd by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val happ = remember { Actions.happPackage(ctx) }
 
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == android.app.Activity.RESULT_OK) SplitVpnService.start(ctx)
-    }
-    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-        // подписка старше N часов — обновим сами
-        if (s.subUrl.isNotEmpty() && System.currentTimeMillis() - s.subUpdated > s.autoUpdateHours * 3600_000L) {
-            runCatching { Actions.updateSubscription(s.subUrl) }
-        }
-    }
-    LaunchedEffect(status) {
-        ip = null
-        if (status == Status.Started || status == Status.Stopped) {
-            delay(if (status == Status.Started) 1500 else 300)
-            ip = runCatching { Actions.checkIp().let { (a, c) -> "${flag(c)} $c · $a" } }
+    fun check() {
+        checking = true
+        scope.launch {
+            ip = runCatching { Actions.checkIp().let { (a, c) -> "${flag(c)} ${countryName(c)} · $a" } }
                 .getOrElse { t("не удалось проверить", "check failed") }
+            checking = false
         }
     }
+    LaunchedEffect(up) { check() }
 
-    val on = status == Status.Started
-    val color by animateColorAsState(
-        when (status) {
-            Status.Started -> Ok
-            Status.Starting, Status.Stopping -> Warn
-            Status.Stopped -> MaterialTheme.colorScheme.outline
-        }, label = "c",
-    )
-
-    ScreenColumn("Split VPN") {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(12.dp))
-            Box(
-                Modifier.size(180.dp).clip(CircleShape).background(color.copy(alpha = 0.18f))
-                    .clickable(enabled = status == Status.Started || status == Status.Stopped) {
-                        if (on) {
-                            SplitVpnService.stop(ctx)
-                        } else if (s.servers.none { it.outbound != null }) {
-                            showAdd = true
-                        } else {
-                            val intent = VpnService.prepare(ctx)
-                            if (intent != null) permission.launch(intent) else SplitVpnService.start(ctx)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(128.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.PowerSettingsNew, null, Modifier.size(56.dp), tint = Color.White)
+    val color by animateColorAsState(if (up) Ok else Bad, label = "c")
+    ScreenColumn("Happ Split") {
+        Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.14f))) {
+            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(64.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                    Icon(if (up) Icons.Filled.VpnKey else Icons.Filled.VpnKeyOff, null, tint = Color.White, modifier = Modifier.size(32.dp))
                 }
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                when (status) {
-                    Status.Started -> t("Подключено", "Connected")
-                    Status.Starting -> t("Подключаюсь…", "Connecting…")
-                    Status.Stopping -> t("Отключаюсь…", "Disconnecting…")
-                    Status.Stopped -> t("Отключено", "Disconnected")
-                }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-            )
-            ip?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        err?.let {
-            Card(colors = CardDefaults.cardColors(containerColor = Bad.copy(alpha = 0.15f))) {
-                Text(t("Ошибка: ", "Error: ") + it, Modifier.padding(14.dp), color = Bad)
-            }
-        }
-        val cur = s.servers.firstOrNull { it.id == s.selected }
-        Section(t("Сервер", "Server")) {
-            if (cur == null) {
-                Text(t("Подписка не добавлена", "No subscription yet"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { showAdd = true }) { Text(t("Добавить подписку", "Add subscription")) }
-            } else {
-                Row(Modifier.fillMaxWidth().clickable { openServers() }, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(cur.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(t("нажмите, чтобы сменить", "tap to change"), fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    PingText(cur.ping)
-                }
-            }
-            Actions.meta?.let { m ->
-                val parts = buildList {
-                    if (m.used != null) add(t("израсходовано ", "used ") + human(m.used) + (m.total?.let { " / " + human(it) } ?: ""))
-                    if (m.expire != null) add(t("до ", "until ") + java.text.SimpleDateFormat("dd.MM.yyyy").format(m.expire * 1000))
-                }
-                if (parts.isNotEmpty()) Text(parts.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Section(t("Раздельное туннелирование", "Split tunneling")) {
-            val appsText = if (s.appMode == "include") t("Через VPN только выбранные приложения: ", "Only selected apps use VPN: ")
-            else t("Мимо VPN приложений: ", "Apps bypassing VPN: ")
-            Text(appsText + s.apps.size, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                t("Сайтов напрямую: ", "Direct sites: ") +
-                    (s.directHosts.size + s.presets.sumOf { Presets.hostsOf(it).size }),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (on) Text(t("Изменения вступят в силу после переподключения.", "Changes apply after reconnecting."),
-                fontSize = 12.sp, color = Warn)
-        }
-    }
-    if (showAdd) AddSubDialog { showAdd = false }
-    @Suppress("UNUSED_VARIABLE") val unused = scope
-}
-
-@Composable
-private fun PingText(ping: Int?) {
-    when {
-        ping == null -> Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ping < 0 -> Text(t("нет ответа", "timeout"), color = Bad, fontSize = 13.sp)
-        else -> Text("$ping ms", color = if (ping < 150) Ok else if (ping < 400) Warn else Bad, fontSize = 13.sp)
-    }
-}
-
-@Composable
-private fun AddSubDialog(close: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf(Store.current.subUrl) }
-    var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = { if (!busy) close() },
-        title = { Text(t("Подписка или серверы", "Subscription or servers")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t("Вставьте ссылку на подписку (https://…). Обычно её дают в боте или личном кабинете провайдера.",
-                    "Paste your subscription link (https://…)."), fontSize = 13.sp)
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), maxLines = 4,
-                    placeholder = { Text("https://…  /  vless://…") })
-                TextButton(onClick = {
-                    val cm = ctx.getSystemService(ClipboardManager::class.java)
-                    cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { url = it.trim() }
-                }) { Text(t("Вставить из буфера", "Paste from clipboard")) }
-                Text(t("Можно вставить и сами серверы: ссылки vless://, vmess://, trojan://, ss:// — по одной или списком.",
-                    "You can also paste server links (vless://, vmess://, trojan://, ss://)."), fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                msg?.let { Text(it, color = Bad, fontSize = 13.sp) }
-            }
-        },
-        confirmButton = {
-            Button(enabled = !busy && url.isNotBlank(), onClick = {
-                busy = true
-                msg = null
-                scope.launch {
-                    val text = url.trim()
-                    val isLinks = Regex("^(vless|vmess|trojan|ss|hysteria2|hy2|tuic)://", RegexOption.MULTILINE).containsMatchIn(text)
-                    runCatching {
-                        if (isLinks) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Actions.importLinks(text) }
-                        else Actions.updateSubscription(text)
-                    }
-                        .onSuccess { close(); runCatching { Actions.pingAll() } }
-                        .onFailure { msg = it.message }
-                    busy = false
-                }
-            }) { Text(if (busy) t("Загружаю…", "Loading…") else t("Сохранить", "Save")) }
-        },
-        dismissButton = { TextButton(onClick = close, enabled = !busy) { Text(t("Отмена", "Cancel")) } },
-    )
-}
-
-// ---------- серверы ----------
-
-@Composable
-private fun ServersScreen() {
-    val s by Store.state.collectAsState()
-    val status by VpnState.status.collectAsState()
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var showAdd by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf<String?>(null) }
-
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t("Серверы", "Servers"), fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(enabled = !busy && s.subUrl.isNotEmpty(), onClick = {
-                    busy = true
-                    scope.launch {
-                        msg = runCatching { Actions.updateSubscription(s.subUrl); Actions.pingAll(); null }
-                            .getOrElse { it.message }
-                        busy = false
-                    }
-                }) { Icon(Icons.Filled.Refresh, t("Обновить", "Refresh")) }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showAdd = true }) { Text(t("Добавить…", "Add…")) }
-                OutlinedButton(enabled = !busy && status == Status.Stopped, onClick = {
-                    busy = true
-                    scope.launch { Actions.pingAll(); busy = false }
-                }) { Text(t("Пинг", "Ping")) }
-                OutlinedButton(enabled = s.servers.any { (it.ping ?: -1) >= 0 }, onClick = {
-                    val best = s.servers.filter { it.outbound != null && (it.ping ?: -1) >= 0 }.minByOrNull { it.ping!! }
-                    best?.let { b -> select(ctx, b) }
-                }) { Text(t("Лучший", "Best")) }
-            }
-        }
-        if (status != Status.Stopped) item {
-            Text(t("Пинг измеряется при отключённом VPN.", "Ping is measured while disconnected."),
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        msg?.let { item { Text(it, color = Bad) } }
-        if (s.servers.isEmpty()) item {
-            Text(t("Добавьте подписку — серверы появятся здесь.", "Add a subscription to see servers."),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        items(s.servers, key = { it.id }) { srv ->
-            ServerRow(srv, srv.id == s.selected) { select(ctx, srv) }
-        }
-    }
-    if (showAdd) AddSubDialog { showAdd = false }
-}
-
-private fun select(ctx: android.content.Context, srv: Server) {
-    if (srv.outbound == null) return
-    Store.update { it.copy(selected = srv.id) }
-    if (VpnState.status.value == Status.Started) {
-        // переподключаемся на новый сервер
-        SplitVpnService.stop(ctx)
-        kotlinx.coroutines.MainScope().launch {
-            repeat(40) { if (VpnState.status.value == Status.Stopped) return@repeat; delay(100) }
-            SplitVpnService.start(ctx)
-        }
-    }
-}
-
-@Composable
-private fun ServerRow(s: Server, selected: Boolean, onClick: () -> Unit) {
-    Card(
-        Modifier.fillMaxWidth().clickable(enabled = s.outbound != null, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        ),
-    ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(s.name, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                val type = s.link.substringBefore("://").ifEmpty { "sing-box" }
-                Text(s.error ?: type, fontSize = 12.sp,
-                    color = if (s.error != null) Bad else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-            }
-            Spacer(Modifier.width(8.dp))
-            if (s.outbound != null) PingText(s.ping)
-        }
-    }
-}
-
-// ---------- приложения ----------
-
-@Composable
-private fun AppsScreen() {
-    val ctx = LocalContext.current
-    val s by Store.state.collectAsState()
-    var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
-    var query by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { apps = Actions.listApps(ctx) }
-
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { Text(t("Приложения", "Apps"), fontSize = 26.sp, fontWeight = FontWeight.Bold) }
-        item {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(s.appMode == "exclude", { Store.update { it.copy(appMode = "exclude") } },
-                    SegmentedButtonDefaults.itemShape(0, 2)) { Text(t("Всё через VPN", "All via VPN"), fontSize = 13.sp) }
-                SegmentedButton(s.appMode == "include", { Store.update { it.copy(appMode = "include") } },
-                    SegmentedButtonDefaults.itemShape(1, 2)) { Text(t("Только выбранные", "Only selected"), fontSize = 13.sp) }
-            }
-        }
-        item {
-            Text(
-                if (s.appMode == "exclude") t("Отмеченные приложения идут напрямую, мимо VPN. Например, банки и госуслуги.",
-                    "Ticked apps bypass the VPN, e.g. banking apps.")
-                else t("Через VPN идут только отмеченные приложения, остальные — напрямую.",
-                    "Only ticked apps use the VPN, the rest go direct."),
-                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        item {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text(t("Поиск приложения", "Search apps")) })
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t("Показывать системные", "Show system apps"), Modifier.weight(1f))
-                Switch(showSystem, { showSystem = it })
-            }
-        }
-        if (s.appMode == "exclude") item {
-            val hints = (apps ?: emptyList()).filter { it.pkg in Presets.directAppHints && it.pkg !in s.apps }
-            if (hints.isNotEmpty()) {
-                Card(colors = CardDefaults.cardColors(containerColor = Warn.copy(alpha = 0.15f))) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("💡 " + t("Банки и российские сервисы лучше пускать напрямую: ", "Banks are best direct: ") +
-                            hints.joinToString { it.label }, Modifier.weight(1f), fontSize = 13.sp)
-                        TextButton(onClick = { Store.update { st -> st.copy(apps = st.apps + hints.map { it.pkg }) } }) {
-                            Text(t("Отметить", "Tick"))
-                        }
-                    }
-                }
-            }
-        }
-        val list = (apps ?: emptyList()).filter { (showSystem || !it.system || it.pkg in s.apps) &&
-            (query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true)) }
-            .sortedByDescending { it.pkg in s.apps }
-        if (apps == null) item { Text(t("Загружаю список…", "Loading…")) }
-        items(list, key = { it.pkg }) { a ->
-            val checked = a.pkg in s.apps
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                    Store.update { st -> st.copy(apps = if (checked) st.apps - a.pkg else st.apps + a.pkg) }
-                }.padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val bmp = remember(a.pkg) { runCatching { a.icon?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull() }
-                if (bmp != null) Image(bmp, null, Modifier.size(36.dp)) else Spacer(Modifier.size(36.dp))
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(a.pkg, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(if (up) t("VPN включён", "VPN is on") else t("VPN выключен", "VPN is off"),
+                        fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Muted(ip ?: if (checking) t("Проверяю IP…", "Checking IP…") else "")
                 }
-                Checkbox(checked, null)
+            }
+            Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { check() }, enabled = !checking) { Text(t("Проверить IP", "Check IP")) }
+                if (happ != null) OutlinedButton(onClick = { Actions.openHapp(ctx) }) { Text(t("Открыть Happ", "Open Happ")) }
             }
         }
+        if (happ == null) {
+            Card(colors = CardDefaults.cardColors(containerColor = Warn.copy(alpha = 0.15f))) {
+                Text(t("Happ не найден на телефоне. Happ Split настраивает именно его — установите Happ.",
+                    "Happ is not installed. Happ Split configures Happ."), Modifier.padding(14.dp))
+            }
+        }
+        val (sites, ips) = HappRouting.rules(s)
+        Section(
+            t("Сайты напрямую", "Direct sites"),
+            t("Правил: ", "Rules: ") + (sites.size + ips.size) +
+                if (s.lastSent > 0) t(" · отправлено в Happ ", " · sent to Happ ") +
+                    java.text.SimpleDateFormat("dd.MM HH:mm").format(s.lastSent) else t(" · ещё не отправлено в Happ", " · not sent yet"),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { sendRouting(ctx) }) { Text(t("Отправить в Happ", "Send to Happ")) }
+                OutlinedButton(onClick = { go(Tab.Sites) }) { Text(t("Изменить", "Edit")) }
+            }
+        }
+        Section(
+            t("Защита от утечек", "Leak protection"),
+            if (s.watchVpn) t("Сообщу, если VPN отключится.", "I'll notify you if the VPN drops.")
+            else t("Включите уведомление о падении VPN и kill switch в настройках.", "Turn on alerts and kill switch in Settings."),
+        ) {
+            OutlinedButton(onClick = { go(Tab.Settings) }) { Text(t("Настроить", "Set up")) }
+        }
     }
+}
+
+private fun sendRouting(ctx: android.content.Context) {
+    val err = Actions.sendToHapp(ctx, Store.current)
+    if (err == null) Store.update { it.copy(lastSent = System.currentTimeMillis()) }
+    else android.widget.Toast.makeText(ctx, err, android.widget.Toast.LENGTH_LONG).show()
+}
+
+private fun countryName(code: String?): String = when (code?.uppercase()) {
+    "RU" -> t("Россия", "Russia"); "DE" -> t("Германия", "Germany"); "NL" -> t("Нидерланды", "Netherlands")
+    "FI" -> t("Финляндия", "Finland"); "SE" -> t("Швеция", "Sweden"); "PL" -> t("Польша", "Poland")
+    "FR" -> t("Франция", "France"); "GB" -> t("Великобритания", "UK"); "US" -> t("США", "USA")
+    "TR" -> t("Турция", "Türkiye"); "KZ" -> t("Казахстан", "Kazakhstan"); "LV" -> t("Латвия", "Latvia")
+    "EE" -> t("Эстония", "Estonia"); "LT" -> t("Литва", "Lithuania"); "AM" -> t("Армения", "Armenia")
+    else -> code ?: ""
 }
 
 // ---------- сайты ----------
 
 @Composable
 private fun SitesScreen() {
+    val ctx = LocalContext.current
     val s by Store.state.collectAsState()
     var input by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf<String?>(null) }
     ScreenColumn(t("Сайты напрямую", "Direct sites")) {
-        Text(t("Эти сайты и адреса открываются напрямую, мимо VPN, из любого приложения. *.example.com — сайт со всеми поддоменами.",
-            "These sites are always reached directly. *.example.com includes subdomains."),
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Muted(t("Эти сайты Happ будет открывать напрямую, мимо VPN. Нажмите «Отправить в Happ» — Happ добавит и включит профиль маршрутизации «${s.profileName}».",
+            "Happ will open these sites directly. Tap “Send to Happ” — Happ adds and enables the routing profile."))
+        Button(onClick = { sendRouting(ctx) }, Modifier.fillMaxWidth()) { Text(t("Отправить в Happ", "Send to Happ")) }
         Section(t("Готовые наборы", "Presets")) {
             Presets.all.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(p.title, fontWeight = FontWeight.Medium)
-                        Text(p.desc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Muted(p.desc, 12)
                     }
-                    Switch(p.id in s.presets, { on ->
-                        Store.update { st -> st.copy(presets = if (on) st.presets + p.id else st.presets - p.id) }
-                    })
+                    Switch(p.id in s.presets, { on -> Store.update { st -> st.copy(presets = if (on) st.presets + p.id else st.presets - p.id) } })
                 }
             }
-        }
-        Section(t("Свои адреса", "Your addresses")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f), singleLine = true,
-                    placeholder = { Text("example.com, *.example.com, 1.2.3.4") })
+                Column(Modifier.weight(1f)) {
+                    Text(t("Все российские сайты напрямую", "All Russian sites direct"), fontWeight = FontWeight.Medium)
+                    Muted(t("По базам geosite/geoip (категория RU). Самый широкий вариант.", "Using geosite/geoip RU lists."), 12)
+                }
+                Switch(s.ruAll, { on -> Store.update { it.copy(ruAll = on) } })
+            }
+        }
+        Section(t("Свои адреса", "Your addresses"), t("example.com — только этот сайт, *.example.com — со всеми поддоменами, 1.2.3.4 или 1.2.3.0/24 — IP.",
+            "example.com, *.example.com with subdomains, or an IP / subnet.")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(input, { input = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("*.example.com") })
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = {
                     val v = cleanHost(input)
@@ -565,17 +331,162 @@ private fun SitesScreen() {
                 HorizontalDivider()
             }
         }
+        TextButton(onClick = {
+            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HappRouting.OFF))) }
+        }) { Text(t("Выключить маршрутизацию в Happ", "Turn off routing in Happ")) }
     }
 }
 
 private fun cleanHost(raw: String): String? {
-    var v = raw.trim().lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
+    val r = raw.trim()
+    if (Regex("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?$").matches(r)) return r
+    var v = r.lowercase().removePrefix("https://").removePrefix("http://").substringBefore("/")
     if (v.isEmpty()) return null
-    if (Regex("^\\d{1,3}(\\.\\d{1,3}){3}(/\\d{1,2})?$").matches(v)) return v
     val star = v.startsWith("*.")
     v = v.removePrefix("*.").substringBefore(":")
     val ok = Regex("^(?!-)[a-z0-9-]{1,63}(?<!-)(\\.(?!-)[a-z0-9-]{1,63}(?<!-))+$").matches(v)
     return if (ok) (if (star) "*.$v" else v) else null
+}
+
+// ---------- приложения ----------
+
+@Composable
+private fun AppsScreen() {
+    val ctx = LocalContext.current
+    val s by Store.state.collectAsState()
+    var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { apps = Actions.listApps(ctx) }
+    val hints = (apps ?: emptyList()).filter { it.pkg in Presets.directAppHints }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item { Text(t("Приложения", "Apps"), fontSize = 26.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Section(
+                t("Как это работает", "How it works"),
+                t("Маршрут по приложениям Android даёт настраивать только самому VPN-приложению. Отметьте здесь, что должно идти напрямую, — получите готовый список, а затем в Happ откройте раздельное туннелирование по приложениям и отметьте те же программы.",
+                    "Only the VPN app itself can route per app. Tick apps here to get a list, then mark the same apps in Happ's per-app settings."),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { Actions.openHapp(ctx) }) { Text(t("Открыть Happ", "Open Happ")) }
+                    OutlinedButton(enabled = s.directApps.isNotEmpty(), onClick = {
+                        val names = (apps ?: emptyList()).filter { it.pkg in s.directApps }.joinToString("\n") { it.label }
+                        val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("apps", names))
+                        android.widget.Toast.makeText(ctx, t("Список скопирован", "List copied"), android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text(t("Копировать список", "Copy list")) }
+                }
+            }
+        }
+        if (hints.any { it.pkg !in s.directApps }) item {
+            Card(colors = CardDefaults.cardColors(containerColor = Warn.copy(alpha = 0.15f))) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("💡 " + t("Банки, госуслуги и российские сервисы лучше пускать напрямую: ", "Banks are best direct: ") +
+                        hints.filter { it.pkg !in s.directApps }.joinToString { it.label }, Modifier.weight(1f), fontSize = 13.sp)
+                    TextButton(onClick = { Store.update { st -> st.copy(directApps = st.directApps + hints.map { it.pkg }) } }) {
+                        Text(t("Отметить", "Tick"))
+                    }
+                }
+            }
+        }
+        item {
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text(t("Поиск приложения", "Search apps")) })
+        }
+        if (apps == null) item { Text(t("Загружаю список…", "Loading…")) }
+        val list = (apps ?: emptyList()).filter { (!it.system || it.pkg in s.directApps) &&
+            (query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true)) }
+            .sortedByDescending { it.pkg in s.directApps }
+        items(list, key = { it.pkg }) { a ->
+            val checked = a.pkg in s.directApps
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                    Store.update { st -> st.copy(directApps = if (checked) st.directApps - a.pkg else st.directApps + a.pkg) }
+                }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val bmp = remember(a.pkg) { runCatching { a.icon?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull() }
+                if (bmp != null) Image(bmp, null, Modifier.size(36.dp)) else Spacer(Modifier.size(36.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Muted(if (checked) t("напрямую", "direct") else a.pkg, 11)
+                }
+                Checkbox(checked, null)
+            }
+        }
+    }
+}
+
+// ---------- трафик ----------
+
+@Composable
+private fun TrafficScreen() {
+    val ctx = LocalContext.current
+    var access by remember { mutableStateOf(Actions.hasUsageAccess(ctx)) }
+    var period by remember { mutableIntStateOf(1) }
+    var data by remember { mutableStateOf<List<AppTraffic>?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) access = Actions.hasUsageAccess(ctx) }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(access, period) {
+        if (access) {
+            data = null
+            val since = when (period) {
+                0 -> java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+                }.timeInMillis
+                1 -> System.currentTimeMillis() - 7 * 86400_000L
+                else -> System.currentTimeMillis() - 30 * 86400_000L
+            }
+            data = runCatching { Actions.traffic(ctx, since) }.getOrDefault(emptyList())
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text(t("Трафик", "Traffic"), fontSize = 26.sp, fontWeight = FontWeight.Bold) }
+        if (!access) {
+            item {
+                Section(t("Нужно разрешение", "Permission needed"),
+                    t("Чтобы показать трафик по приложениям, разрешите Happ Split «Доступ к статистике использования».",
+                        "Allow “Usage access” to see traffic per app.")) {
+                    Button(onClick = { ctx.startActivity(Intent(AndroidSettings.ACTION_USAGE_ACCESS_SETTINGS)) }) {
+                        Text(t("Открыть настройки", "Open settings"))
+                    }
+                }
+            }
+        } else {
+            item {
+                Choice(listOf("0" to t("Сегодня", "Today"), "1" to t("7 дней", "7 days"), "2" to t("30 дней", "30 days")),
+                    period.toString()) { period = it.toInt() }
+            }
+            item {
+                val total = data?.sumOf { it.bytes } ?: 0
+                Muted(t("Всего: ", "Total: ") + human(total) + t(" (Wi-Fi и мобильный)", " (Wi-Fi + mobile)"))
+            }
+            if (data == null) item { Text(t("Считаю…", "Counting…")) }
+            val max = data?.maxOfOrNull { it.bytes }?.coerceAtLeast(1) ?: 1
+            items(data ?: emptyList(), key = { it.pkg + it.label }) { a ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val bmp = remember(a.pkg) { runCatching { a.icon?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull() }
+                    if (bmp != null) Image(bmp, null, Modifier.size(32.dp)) else Spacer(Modifier.size(32.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row {
+                            Text(a.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(human(a.bytes), fontSize = 13.sp)
+                        }
+                        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                            Box(Modifier.fillMaxWidth(a.bytes.toFloat() / max).height(5.dp).clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.primary))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---------- настройки ----------
@@ -584,37 +495,44 @@ private fun cleanHost(raw: String): String? {
 private fun SettingsScreen() {
     val ctx = LocalContext.current
     val s by Store.state.collectAsState()
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     ScreenColumn(t("Настройки", "Settings")) {
+        Section(t("Уведомлять, если VPN отключился", "Alert when the VPN drops"),
+            t("Happ Split будет следить за VPN в фоне (значок в шторке) и сразу сообщит, если трафик пошёл без VPN.",
+                "Watches the VPN in the background and alerts you if it drops.")) {
+            Switch(s.watchVpn, { on ->
+                Store.update { it.copy(watchVpn = on) }
+                if (on) {
+                    if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    WatchService.start(ctx)
+                } else WatchService.stop(ctx)
+            })
+        }
+        Section("Kill switch", t("Чтобы приложения вообще не выходили в интернет мимо VPN: в настройках Android откройте «VPN» → ⚙ у Happ → включите «Постоянный VPN» и «Блокировать соединения без VPN».",
+            "In Android VPN settings open Happ and enable “Always-on VPN” and “Block connections without VPN”.")) {
+            Button(onClick = { ctx.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS)) }) { Text(t("Открыть настройки VPN", "Open VPN settings")) }
+        }
+        Section(t("Профиль в Happ", "Happ profile"), t("Под этим именем профиль маршрутизации появится в Happ. Повторная отправка обновляет его.",
+            "Routing profile name in Happ. Sending again updates it.")) {
+            var name by remember { mutableStateOf(s.profileName) }
+            OutlinedTextField(name, { name = it; if (it.isNotBlank()) Store.update { st -> st.copy(profileName = it.trim()) } },
+                Modifier.fillMaxWidth(), singleLine = true)
+        }
         Section(t("Оформление", "Appearance")) {
-            Choice(listOf("system" to t("Как в системе", "System"), "light" to t("Светлая", "Light"), "dark" to t("Тёмная", "Dark")),
-                s.theme) { v -> Store.update { it.copy(theme = v) } }
-            Choice(listOf("system" to t("Язык системы", "System language"), "ru" to "Русский", "en" to "English"),
-                s.lang) { v -> Store.update { it.copy(lang = v) } }
-        }
-        Section(
-            "Kill switch",
-            t("Чтобы приложения не выходили в интернет мимо VPN, когда он отключён, включите в настройках Android " +
-                "«Постоянный VPN» и «Блокировать соединения без VPN» для Split VPN.",
-                "Enable “Always-on VPN” and “Block connections without VPN” for Split VPN in Android settings."),
-        ) {
-            Button(onClick = { ctx.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS)) }) {
-                Text(t("Открыть настройки VPN", "Open VPN settings"))
+            Choice(listOf("system" to t("Как в системе", "System"), "light" to t("Светлая", "Light"), "dark" to t("Тёмная", "Dark")), s.theme) { v ->
+                Store.update { it.copy(theme = v) }
             }
-        }
-        Section(t("Подписка", "Subscription")) {
-            Text(t("Обновлять при запуске, если старше: ", "Update on launch if older than: ") + "${s.autoUpdateHours} ч")
-            Choice(listOf("1" to "1 ч", "6" to "6 ч", "12" to "12 ч", "24" to "24 ч"), s.autoUpdateHours.toString()) { v ->
-                Store.update { it.copy(autoUpdateHours = v.toInt()) }
+            Choice(listOf("system" to t("Язык системы", "System"), "ru" to "Русский", "en" to "English"), s.lang) { v ->
+                Store.update { it.copy(lang = v) }
             }
         }
         Section(t("О приложении", "About")) {
-            Text("Split VPN ${BuildConfig.VERSION_NAME} · sing-box ${runCatching { io.nekohasekai.libbox.Libbox.version() }.getOrDefault("?")}")
-            Text(t("Открытый код, GPL-3.0. Ядро — sing-box (SagerNet). Часть VPN-сервиса основана на sing-box-for-android.",
-                "Open source, GPL-3.0. Core: sing-box (SagerNet)."), fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/werx1212/happ-split")))
-            }) { Text("GitHub") }
+            Text("Happ Split ${BuildConfig.VERSION_NAME}")
+            Muted(t("Спутник для VPN-клиента Happ: сайты напрямую, проверка IP, слежение за VPN, трафик. Открытый код, GPL-3.0. Не связан с разработчиками Happ.",
+                "Companion for the Happ VPN client. Open source, GPL-3.0. Not affiliated with Happ."), 12)
+            TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/werx1212/happ-split"))) }) {
+                Text("GitHub")
+            }
         }
     }
 }
