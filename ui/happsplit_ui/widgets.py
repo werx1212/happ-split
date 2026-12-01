@@ -50,6 +50,7 @@ class Switch(QAbstractButton):
         self.setCheckable(True)
         self.setChecked(checked)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(40, 22)  # иначе в строке настроек переключатель растягивается на всю ширину
         self.toggled.connect(self._animate)
 
     def sizeHint(self):
@@ -281,8 +282,10 @@ class TrafficChart(QWidget):
             x += 24 + p.fontMetrics().horizontalAdvance(text)
         if len(self.points) < 2:
             return
-        t0, t1 = self.points[0][0], self.points[-1][0]
-        span = max(1.0, t1 - t0)
+        t1 = self.points[-1][0]
+        span = 3600.0
+        t0 = t1 - span
+        self.points = [pt for pt in self.points if pt[0] >= t0]
         top = max(1.0, max(max(v, d) for _, v, d in self.points)) * 1.15
         p.setPen(muted)
         p.drawText(r.right() - 120, 15, 120, 14, Qt.AlignRight, t("макс. ") + human_rate(top / 1.15))
@@ -300,9 +303,9 @@ class TrafficChart(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
         p.setPen(muted)
-        mins = int(span // 60)
-        p.drawText(r.left(), r.bottom() + 16, t("−{m} мин", m=mins) if mins else t("сейчас"))
-        p.drawText(r.right() - 60, r.bottom() + 4, 60, 14, Qt.AlignRight, t("сейчас"))
+        p.drawText(r.left(), r.bottom() + 16, t("−{m} мин", m=60))
+        p.drawText(int(r.center().x()) - 40, r.bottom() + 4, 80, 14, Qt.AlignCenter, t("−{m} мин", m=30))
+        p.drawText(r.right() - 80, r.bottom() + 4, 80, 14, Qt.AlignRight, t("сейчас"))
 
 
 class PulseDot(Dot):

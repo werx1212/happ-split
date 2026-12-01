@@ -627,7 +627,8 @@ class MainWindow(QWidget):
         self.chart = W.TrafficChart((t("через VPN"), t("напрямую")))
         cl.addWidget(self.chart)
         lay.addWidget(c, 1)
-        self.traffic_note = W.label("", "faint", wrap=True)
+        self.traffic_note = W.label(t("Данные копятся с момента запуска службы Happ Split и хранятся только "
+                                      "за последний час."), "faint", wrap=True)
         lay.addWidget(self.traffic_note)
         return page
 
@@ -636,7 +637,9 @@ class MainWindow(QWidget):
             if isinstance(points, Exception):
                 points = []
             self.chart.set_points(points)
-            self.traffic_note.setText("" if points else t("Нет данных о трафике: служба Happ Split ещё не собрала их."))
+            self.traffic_note.setText(t("Данные копятся с момента запуска службы Happ Split и хранятся только "
+                                        "за последний час.") if points else
+                                      t("Нет данных о трафике: служба Happ Split ещё не собрала их."))
         run_async(self.backend.traffic, done)
 
     def procs_page(self):
@@ -814,6 +817,13 @@ class MainWindow(QWidget):
         if not s:
             kind, color, title, sub = "status-off", W.COLORS["faint"], t("Состояние неизвестно"), \
                 t("Не удалось получить состояние. Возможно, Happ Split ещё не установлен.")
+        elif bool(s.get("enabled", True)) != bool(self.cfg.get("enabled", True)) and \
+                (self.applying or self.apply_timer.isActive()):
+            # переключатель уже нажат, а применение ещё идёт — не пугаем «выключен»
+            kind, color = "status-off", W.COLORS["faint"]
+            title = t("Включаю…") if self.cfg.get("enabled", True) else t("Выключаю…")
+            sub = t("Применяю…")
+            self.st_dot.set_pulsing(True)
         elif not s.get("enabled", True):
             kind, color, title, sub = "status-off", W.COLORS["faint"], t("Happ Split выключен"), \
                 t("Все программы идут так, как настроен Happ, без исключений.")

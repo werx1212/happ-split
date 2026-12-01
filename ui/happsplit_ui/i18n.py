@@ -249,5 +249,8 @@ EN = {
     "Закрыть": "Close",
     "Оставить открытыми": "Keep open",
     "Профиль «{name}» применён": "Profile “{name}” applied",
+    "Включаю…": "Turning on…", "Выключаю…": "Turning off…",
+    "Данные копятся с момента запуска службы Happ Split и хранятся только за последний час.":
+        "Data is collected since the Happ Split service started and kept for the last hour only.",
     "макс. ": "max ", "сейчас": "now", "−{m} мин": "−{m} min", "МБ/с": "MB/s", "КБ/с": "KB/s", "Б/с": "B/s",
 }
