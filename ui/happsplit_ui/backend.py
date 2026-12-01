@@ -11,6 +11,8 @@ class Backend:
     can_driver = False          # галочка «Драйвер» (Windows Full)
     can_profiles = False
     can_processes = False
+    can_remember_password = False  # пароль спрашивает polkit (Linux); на Windows окно уже от администратора
+    remember_password = False
     exe_filter = "Программы (*)"
 
     def load_cfg(self):
@@ -50,6 +52,19 @@ class Backend:
 
     def needs_driver(self, cfg):
         return False
+
+    def drop_to_app(self, path):
+        """Файл, перетащенный в окно или выбранный в диалоге -> (имя, ключ) или ValueError."""
+        key = self.file_to_key(path)
+        return os.path.splitext(os.path.basename(path))[0], key
+
+    def activity(self, cfg):
+        """-> {ключ программы: {"running": bool, "conns": int}} (блокирующий)."""
+        return {}
+
+    def traffic(self):
+        """-> [(время, байт/с через VPN, байт/с напрямую)] за последний час."""
+        return []
 
     def processes(self):
         return []

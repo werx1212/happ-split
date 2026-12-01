@@ -10,6 +10,7 @@ DATA = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "HappSplit
 CFG = os.path.join(DATA, "config.json")
 STATE = os.path.join(DATA, "state.json")
 STATUS = os.path.join(DATA, "status.json")
+TRAFFIC = os.path.join(DATA, "traffic.json")
 LOG = os.path.join(DATA, "happsplit.log")
 # запускатель «только с VPN» лежит там, куда пишет только администратор: на него указывает реестр IFEO
 PROGRAM_DIR = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "HappSplit")

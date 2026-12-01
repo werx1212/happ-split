@@ -94,6 +94,10 @@ def stylesheet(c):
     QToolTip {{ background: {c['surface']}; color: {c['text']}; border: 1px solid {c['border']}; padding: 6px; }}
     QDialog {{ background: {c['bg']}; }}
     QCheckBox {{ spacing: 8px; }}
+    QCheckBox::indicator {{ width: 16px; height: 16px; border: 1.5px solid {c['faint']}; border-radius: 4px;
+                            background: {c['surface']}; }}
+    QCheckBox::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; }}
+    QCheckBox::indicator:disabled {{ border-color: {c['border']}; background: {c['surface2']}; }}
     QTabBar::tab {{ background: transparent; padding: 8px 16px; border: none; color: {c['muted']}; }}
     QTabBar::tab:selected {{ color: {c['text']}; border-bottom: 2px solid {c['accent']}; font-weight: 600; }}
     QTabWidget::pane {{ border: none; }}

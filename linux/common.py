@@ -11,6 +11,7 @@ import helper
 LIB = "/usr/local/lib/happsplit"
 HELPER = LIB + "/helper.py"
 PKEXEC_HELPER = LIB + "/happsplit-helper"
+PKEXEC_HELPER_KEEP = LIB + "/happsplit-helper-keep"  # polkit помнит пароль ~5 минут
 CONF_DIR = os.path.expanduser("~/.config/happsplit")
 USER_CFG = CONF_DIR + "/config.json"
 PROFILES = CONF_DIR + "/profiles"
@@ -53,13 +54,13 @@ def check_ip():
         return None
 
 
-def apply_cfg(cfg):
+def apply_cfg(cfg, remember=False):
     """Применить через pkexec (блокирует). -> (ok, текст)."""
     old = load_cfg()
     os.makedirs(CONF_DIR, exist_ok=True)
     with open(USER_CFG, "w") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
-    r = subprocess.run(["pkexec", PKEXEC_HELPER, "apply", USER_CFG], text=True, capture_output=True)
+    r = subprocess.run(["pkexec", PKEXEC_HELPER_KEEP if remember else PKEXEC_HELPER, "apply", USER_CFG], text=True, capture_output=True)
     ok = r.returncode == 0
     msg = (r.stdout if ok else r.stderr).strip() or ("Готово." if ok else "Отменено.")
     if ok:

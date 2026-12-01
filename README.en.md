@@ -1,0 +1,35 @@
+# Happ Split
+
+Split tunneling for the Happ VPN client in TUN mode: choose which apps and
+sites go through the VPN and which go direct, plus a per-app kill switch.
+
+| System | Features | Folder |
+|---|---|---|
+| Linux (Debian, Ubuntu, Kali…) | per-app routing, kill switch, “VPN only” apps, direct hosts and subdomains, DNS via VPN, tray | [linux/](linux/README.md) |
+| Windows 10/11 | kill switch, “VPN only” apps, direct hosts; with the WinDivert driver — per-app routing | [windows/](windows/README.md) |
+
+Downloads are on the [Releases](https://github.com/werx1212/happ-split/releases) page: a `.deb` for
+Debian/Ubuntu/Kali, an archive for any Linux, `HappSplit-Lite.exe` and `HappSplit-Full.exe` for Windows.
+
+## The window
+
+The same Qt window on Linux and Windows:
+
+- **Status card** — “VPN is on / off”, a master switch and **Check IP** with country flags
+  (via Cloudflare trace — Happ often routes “what is my IP” sites directly).
+- **Mode** for all other apps: *All via VPN* or *All direct*.
+- **App cards** with an icon, route (*Follow mode / Via VPN / Direct*), **Kill switch** and **VPN only**
+  toggles, a plain-language note about what happens if the VPN drops, live activity (running, connections)
+  and hints (“games are better direct — lower ping”).
+- **Presets**: banks & government sites direct, Russian services direct, games direct, messengers via VPN,
+  torrents direct.
+- **Direct sites and IPs** (`example.com`, `*.example.com`, `1.2.3.4`, `1.2.3.0/24`).
+- **Traffic** chart for the last hour: via VPN vs direct.
+- Changes apply automatically. On Linux the password is asked every time unless
+  *Settings → Remember password* is on (5 minutes).
+- Search, compact list, drag-and-drop of shortcuts and `.exe`/`.desktop` files, light/dark/system theme,
+  Russian and English, profiles, import/export, tray icon with notifications.
+
+## License
+
+[GPL-3.0](LICENSE). The driver build uses WinDivert (LGPL-3.0 / GPL-2.0).

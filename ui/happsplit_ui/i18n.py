@@ -1,0 +1,253 @@
+"""Перевод интерфейса. Ключ — русская строка; для английского берётся перевод, если он есть."""
+from PySide6.QtCore import QLocale
+
+LANG = "ru"
+
+
+def set_lang(pref):
+    """pref: system / ru / en."""
+    global LANG
+    if pref in ("ru", "en"):
+        LANG = pref
+    else:
+        LANG = "ru" if QLocale.system().language() in (QLocale.Russian, QLocale.Ukrainian, QLocale.Belarusian) \
+            else "en"
+    return LANG
+
+
+def t(s, **kw):
+    out = EN.get(s, s) if LANG == "en" else s
+    return out.format(**kw) if kw else out
+
+
+COUNTRIES_RU = {
+    "RU": "Россия", "DE": "Германия", "NL": "Нидерланды", "FI": "Финляндия", "SE": "Швеция", "PL": "Польша",
+    "FR": "Франция", "GB": "Великобритания", "US": "США", "CA": "Канада", "TR": "Турция", "KZ": "Казахстан",
+    "AM": "Армения", "GE": "Грузия", "LV": "Латвия", "LT": "Литва", "EE": "Эстония", "UA": "Украина",
+    "BY": "Беларусь", "CH": "Швейцария", "AT": "Австрия", "CZ": "Чехия", "ES": "Испания", "IT": "Италия",
+    "JP": "Япония", "SG": "Сингапур", "HK": "Гонконг", "AE": "ОАЭ", "IL": "Израиль", "RS": "Сербия",
+    "MD": "Молдова", "BG": "Болгария", "RO": "Румыния", "HU": "Венгрия", "NO": "Норвегия", "DK": "Дания",
+    "IE": "Ирландия", "PT": "Португалия", "CY": "Кипр", "UZ": "Узбекистан", "KG": "Киргизия",
+}
+COUNTRIES_EN = {
+    "RU": "Russia", "DE": "Germany", "NL": "Netherlands", "FI": "Finland", "SE": "Sweden", "PL": "Poland",
+    "FR": "France", "GB": "United Kingdom", "US": "USA", "CA": "Canada", "TR": "Türkiye", "KZ": "Kazakhstan",
+    "AM": "Armenia", "GE": "Georgia", "LV": "Latvia", "LT": "Lithuania", "EE": "Estonia", "UA": "Ukraine",
+    "BY": "Belarus", "CH": "Switzerland", "AT": "Austria", "CZ": "Czechia", "ES": "Spain", "IT": "Italy",
+    "JP": "Japan", "SG": "Singapore", "HK": "Hong Kong", "AE": "UAE", "IL": "Israel", "RS": "Serbia",
+}
+
+
+def flag(code):
+    code = (code or "").upper()
+    if len(code) != 2 or not code.isalpha():
+        return ""
+    return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in code)
+
+
+def country(code):
+    """«🇩🇪 Германия» (или код, если страна неизвестна)."""
+    code = (code or "").upper()
+    if not code:
+        return ""
+    names = COUNTRIES_EN if LANG == "en" else COUNTRIES_RU
+    return f"{flag(code)} {names.get(code, code)}".strip()
+
+
+EN = {
+    # шапка и состояние
+    "Раздельное туннелирование для Happ": "Split tunneling for Happ",
+    "Как пользоваться": "How to use",
+    "Настройки": "Settings",
+    "Проверяю…": "Checking…",
+    "Проверить IP": "Check IP",
+    "Показать внешний IP через VPN и напрямую": "Show external IP via VPN and direct",
+    "Выключите, чтобы Happ Split перестал вмешиваться в сеть": "Turn off to stop Happ Split from changing the network",
+    "Состояние неизвестно": "Status unknown",
+    "Не удалось получить состояние. Возможно, Happ Split ещё не установлен.":
+        "Could not get the status. Happ Split may not be installed yet.",
+    "Happ Split выключен": "Happ Split is off",
+    "Все программы идут так, как настроен Happ, без исключений.": "All apps follow Happ settings, no exceptions.",
+    "VPN выключен": "VPN is off",
+    "Туннель Happ не найден. Программы с kill switch остались без интернета, остальные идут напрямую.":
+        "Happ tunnel not found. Apps with kill switch are offline, others go direct.",
+    "VPN работает": "VPN is on",
+    "Правила действуют": "Rules are active",
+    "Правила не применены": "Rules are not applied",
+    "обход через {wan}": "bypass via {wan}",
+    "kill switch заблокировал попыток: {n}": "kill switch blocked: {n}",
+    "Проверка не удалась": "Check failed",
+    "IP одинаковые: туннель Happ не работает или обход не настроен":
+        "Same IP: the Happ tunnel is not working or bypass is not set up",
+    # режим
+    "Остальные программы": "Other apps",
+    "Всё через VPN": "All via VPN",
+    "Всё напрямую": "All direct",
+    "Исключения — ниже": "Exceptions below",
+    "Через VPN — только выбранные": "Only selected apps use VPN",
+    "Все программы идут через VPN. Ниже можно выбрать исключения, которым нужно напрямую.":
+        "All apps use the VPN. Below you can pick exceptions that should go direct.",
+    "Все программы идут напрямую, мимо VPN. Ниже выберите те, которым нужен VPN.":
+        "All apps go direct, bypassing the VPN. Below, pick the ones that need the VPN.",
+    "Нужна версия с драйвером (HappSplit-Full.exe)": "Requires the driver version (HappSplit-Full.exe)",
+    # программы
+    "Программы ({n})": "Apps ({n})",
+    "Программы с особыми правилами": "Apps with custom rules",
+    "+  Добавить программу": "+  Add app",
+    "Из установленных…": "From installed…",
+    "Выбрать файл…": "Choose file…",
+    "Шаблоны…": "Presets…",
+    "Готовые наборы: банки напрямую, игры напрямую, мессенджеры через VPN":
+        "Ready-made sets: banks direct, games direct, messengers via VPN",
+    "Поиск программы…": "Search apps…",
+    "Компактно": "Compact",
+    "Компактный список": "Compact list",
+    "Пока ни одной программы": "No apps yet",
+    "Нажмите «Добавить программу» или перетащите ярлык в окно и выберите, как ей выходить в интернет: через VPN "
+    "или напрямую. Программы, которых нет в списке, идут по режиму выше. Быстрее всего начать с «Шаблонов».":
+        "Click “Add app” or drop a shortcut into the window and choose how it reaches the internet: via VPN "
+        "or direct. Apps not in the list follow the mode above. The quickest start is “Presets”.",
+    "Как в режиме": "Follow mode",
+    "Через VPN": "Via VPN",
+    "Напрямую": "Direct",
+    "Как эта программа выходит в интернет": "How this app reaches the internet",
+    "Kill switch": "Kill switch",
+    "Если VPN упадёт, у программы пропадёт интернет, а не пойдёт мимо VPN":
+        "If the VPN drops, the app loses internet instead of leaking past the VPN",
+    "Только с VPN": "VPN only",
+    "Не запускать программу, пока VPN не включён": "Don't start the app until the VPN is on",
+    "Убрать из списка": "Remove from list",
+    "Откроется только при включённом VPN. Если VPN упадёт, интернет у программы пропадёт, "
+    "и Happ Split спросит, закрыть ли её.":
+        "Opens only when the VPN is on. If the VPN drops, the app loses internet and Happ Split asks "
+        "whether to close it.",
+    "Идёт напрямую, мимо VPN.": "Goes direct, bypassing the VPN.",
+    "Идёт через VPN. Если VPN упадёт, интернет у программы пропадёт (не уйдёт мимо VPN).":
+        "Uses the VPN. If the VPN drops, the app loses internet (no leak).",
+    "Идёт через VPN. Если VPN упадёт, программа продолжит работать напрямую.":
+        "Uses the VPN. If the VPN drops, the app keeps working directly.",
+    "запущена · соединений: {n}": "running · connections: {n}",
+    "не запущена": "not running",
+    "Добавить программу": "Add app",
+    "Поиск…": "Search…",
+    "Добавить": "Add",
+    "Отмена": "Cancel",
+    "Выберите программу": "Choose an app",
+    "Перетащите сюда ярлык или программу": "Drop a shortcut or an app here",
+    # подсказки
+    "Сделать так": "Apply",
+    # сайты
+    "Сайты и IP напрямую ({n})": "Direct sites and IPs ({n})",
+    "ярлык ": "shortcut ",
+    "Адреса, к которым любая программа ходит напрямую, мимо VPN. Например, ваш SSH-сервер или сайт, который "
+    "не открывается через VPN. *.example.com — сайт вместе со всеми поддоменами.":
+        "Addresses every app reaches directly, bypassing the VPN — e.g. your SSH server or a site that doesn't "
+        "work via VPN. *.example.com means the site with all subdomains.",
+    "example.com, *.example.com, 1.2.3.4 или 1.2.3.0/24": "example.com, *.example.com, 1.2.3.4 or 1.2.3.0/24",
+    "Убрать выбранное": "Remove selected",
+    # процессы и трафик
+    "Запущенные": "Running",
+    "Запущенные программы с особым маршрутом. Если нужной здесь нет, она открыта до настройки: закройте её "
+    "полностью и откройте снова.":
+        "Running apps with a custom route. If an app is missing, it was started before setup: quit it fully "
+        "and start again.",
+    "Трафик": "Traffic",
+    "Трафик за последний час": "Traffic over the last hour",
+    "через VPN": "via VPN",
+    "напрямую": "direct",
+    "Нет данных о трафике: служба Happ Split ещё не собрала их.": "No traffic data yet.",
+    # низ
+    "Применено ✓": "Applied ✓",
+    "Применяю…": "Applying…",
+    "Изменения применятся через секунду…": "Changes will apply in a second…",
+    "Не применено: {msg}": "Not applied: {msg}",
+    "Повторить": "Retry",
+    "Вернуть как было": "Revert",
+    "Применено ✓  Программы, у которых меняли маршрут, закройте и откройте снова.":
+        "Applied ✓  Restart the apps whose route you changed.",
+    # онбординг
+    "Что делает Happ Split": "What Happ Split does",
+    "Happ включает VPN для всего компьютера. Happ Split решает, какие программы и сайты идут через VPN, а какие "
+    "— напрямую, через обычный интернет.":
+        "Happ turns on the VPN for the whole computer. Happ Split decides which apps and sites use the VPN and "
+        "which go direct through your normal internet.",
+    "1. Выберите режим": "1. Pick a mode",
+    "«Всё через VPN» — всё идёт через VPN, а вы добавляете исключения, которым нужно напрямую (например, банк "
+    "или игра).\n\n«Всё напрямую» — наоборот: через VPN идут только выбранные программы.":
+        "“All via VPN” — everything uses the VPN, and you add exceptions that go direct (e.g. a bank or a game)."
+        "\n\n“All direct” — the opposite: only selected apps use the VPN.",
+    "2. Добавьте программы": "2. Add apps",
+    "Нажмите «Добавить программу» (или «Шаблоны») и выберите маршрут:\n• Через VPN или Напрямую;\n• Kill switch "
+    "— если VPN упадёт, у программы пропадёт интернет, а не утечёт мимо VPN;\n• Только с VPN — программа вообще "
+    "не откроется без включённого VPN.":
+        "Click “Add app” (or “Presets”) and choose a route:\n• Via VPN or Direct;\n• Kill switch — if the VPN "
+        "drops, the app loses internet instead of leaking;\n• VPN only — the app won't start without the VPN.",
+    "3. Всё применяется само": "3. Changes apply automatically",
+    "Изменения применяются сразу. Программы, у которых меняли настройки, закройте полностью и откройте снова."
+    "\n\nКнопка «Проверить IP» покажет, через какую страну программы выходят в интернет.":
+        "Changes apply right away. Quit and reopen the apps whose settings you changed.\n\n“Check IP” shows "
+        "which country your apps reach the internet from.",
+    "Назад": "Back",
+    "Далее": "Next",
+    "Понятно": "Got it",
+    # настройки
+    "Оформление": "Appearance",
+    "Тема окна": "Window theme",
+    "Как в системе": "System",
+    "Светлая": "Light",
+    "Тёмная": "Dark",
+    "Язык": "Language",
+    "Язык интерфейса": "Interface language",
+    "DNS через VPN": "DNS via VPN",
+    "Провайдер не видит, какие сайты вы открываете. Минус: локальные имена роутера (*.lan) могут не открываться.":
+        "Your ISP can't see which sites you open. Downside: router names (*.lan) may stop resolving.",
+    "Драйвер WinDivert": "WinDivert driver",
+    "Нужен для маршрута «Напрямую» у программ и режима «Всё напрямую». Нагружает процессор при большом трафике.":
+        "Needed for per-app “Direct” and the “All direct” mode. Uses CPU under heavy traffic.",
+    "Запоминать пароль": "Remember password",
+    "Не спрашивать пароль снова в течение 5 минут после ввода.":
+        "Don't ask for the password again for 5 minutes.",
+    "Профили": "Profiles",
+    "Сохраните набор настроек, например «Дом» и «Работа», и переключайтесь между ними.":
+        "Save sets of settings like “Home” and “Work” and switch between them.",
+    "нет профилей": "no profiles",
+    "Загрузить": "Load",
+    "Сохранить как…": "Save as…",
+    "Удалить": "Delete",
+    "Файл настроек": "Settings file",
+    "Экспорт…": "Export…",
+    "Импорт…": "Import…",
+    "Готово": "Done",
+    "Сохранить профиль": "Save profile",
+    "Название:": "Name:",
+    "Удалить профиль «{name}»?": "Delete profile “{name}”?",
+    "Профиль не загружен: {e}": "Profile not loaded: {e}",
+    "Файл не подходит: {e}": "Unsupported file: {e}",
+    # шаблоны
+    "Шаблоны": "Presets",
+    "Отметьте нужные наборы — программы и сайты добавятся в список. Потом их можно поменять.":
+        "Tick the sets you want — apps and sites are added to the list. You can change them later.",
+    "Добавить выбранное": "Add selected",
+    "сайтов: {n}": "sites: {n}",
+    "программ найдено: {names}": "apps found: {names}",
+    "подходящих программ не найдено": "no matching apps installed",
+    # трей
+    "Открыть Happ Split": "Open Happ Split",
+    "Включено": "Enabled",
+    "Профиль": "Profile",
+    "Выход": "Quit",
+    "Туннель Happ упал": "Happ tunnel is down",
+    "Приложения с kill switch остались без интернета, остальные идут напрямую.":
+        "Apps with kill switch are offline, others go direct.",
+    "Туннель Happ снова работает": "Happ tunnel is back",
+    "Трафик идёт по настройкам Happ Split.": "Traffic follows Happ Split settings.",
+    "Kill switch блокирует соединения": "Kill switch is blocking connections",
+    "Заблокировано попыток: {n}.": "Blocked attempts: {n}.",
+    "VPN выключился": "VPN turned off",
+    "{names} работают только с VPN. Сейчас у них нет интернета.\n\nЗакрыть их?":
+        "{names} work only with the VPN and are offline now.\n\nClose them?",
+    "Закрыть": "Close",
+    "Оставить открытыми": "Keep open",
+    "Профиль «{name}» применён": "Profile “{name}” applied",
+    "макс. ": "max ", "сейчас": "now", "−{m} мин": "−{m} min", "МБ/с": "MB/s", "КБ/с": "KB/s", "Б/с": "B/s",
+}

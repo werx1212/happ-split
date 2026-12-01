@@ -65,15 +65,15 @@ jobs:
         run: python tests/integration_windows.py
       - name: Сборка запускателя «только с VPN»
         working-directory: windows
-        run: pyinstaller --onefile --noconsole --name HappSplit-Launch --exclude-module pydivert --exclude-module tkinter --exclude-module PySide6 --exclude-module shiboken6 launch.py
+        run: pyinstaller --onefile --noconsole --name HappSplit-Launch --icon happsplit.ico --exclude-module pydivert --exclude-module tkinter --exclude-module PySide6 --exclude-module shiboken6 launch.py
       - name: Проверка «только с VPN» на настоящей Windows (IFEO)
         working-directory: windows
         run: python tests/integration_launcher.py
       - name: Сборка HappSplit-Lite.exe (без драйвера) и HappSplit-Full.exe (с WinDivert)
         working-directory: windows
         run: |
-          pyinstaller --onefile --noconsole --uac-admin --name HappSplit-Lite --paths ../ui --exclude-module pydivert --add-binary "dist/HappSplit-Launch.exe;." happsplit.py
-          pyinstaller --onefile --noconsole --uac-admin --name HappSplit-Full --paths ../ui --collect-all pydivert --add-binary "dist/HappSplit-Launch.exe;." happsplit.py
+          pyinstaller --onefile --noconsole --uac-admin --name HappSplit-Lite --paths ../ui --icon happsplit.ico --exclude-module pydivert --add-binary "dist/HappSplit-Launch.exe;." happsplit.py
+          pyinstaller --onefile --noconsole --uac-admin --name HappSplit-Full --paths ../ui --icon happsplit.ico --collect-all pydivert --add-binary "dist/HappSplit-Launch.exe;." happsplit.py
       - uses: actions/upload-artifact@v4
         with:
           name: windows

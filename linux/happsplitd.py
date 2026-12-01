@@ -111,6 +111,7 @@ class Matcher:
     def __init__(self):
         self.mtime = None
         self.exact, self.suffix, self.enabled = set(), set(), False
+        self.tun = "happ-xray"
 
     def reload(self):
         try:
@@ -125,6 +126,7 @@ class Matcher:
         except (ValueError, KeyError, TypeError, AttributeError):
             return
         self.enabled = cfg["enabled"]
+        self.tun = cfg["tun"]
         self.exact = {x for x in cfg["hosts"] if not x.startswith("*.") and not x[0].isdigit()}
         self.suffix = {x[2:] for x in cfg["hosts"] if x.startswith("*.")}
 
@@ -155,6 +157,50 @@ def ks_counter():
     return None
 
 
+class Traffic:
+    """Скорость через туннель и через физический интерфейс за последний час (точка раз в 5 с)."""
+    KEEP = 3600
+
+    def __init__(self):
+        self.prev = None
+        self.points = []
+        self.wan = None
+        self.wan_checked = 0
+
+    @staticmethod
+    def _bytes(iface):
+        total = 0
+        for k in ("rx_bytes", "tx_bytes"):
+            try:
+                with open(f"/sys/class/net/{iface}/statistics/{k}") as f:
+                    total += int(f.read())
+            except (OSError, ValueError):
+                return None
+        return total
+
+    def sample(self, tun):
+        now = time.time()
+        if now - self.wan_checked > 60:
+            self.wan = h.detect_wan(tun)[0]
+            self.wan_checked = now
+        cur = (now, self._bytes(tun), self._bytes(self.wan) if self.wan else None)
+        if self.prev:
+            dt = max(0.5, now - self.prev[0])
+            vpn = (cur[1] - self.prev[1]) / dt if cur[1] is not None and self.prev[1] is not None else 0
+            wan = (cur[2] - self.prev[2]) / dt if cur[2] is not None and self.prev[2] is not None else 0
+            vpn = max(0.0, vpn)
+            # через wlan0 идёт и сам туннель (зашифрованный VPN-трафик) — вычитаем его
+            direct = max(0.0, wan - vpn * 1.05)
+            self.points.append((round(now, 1), round(vpn), round(direct)))
+            self.points = [p for p in self.points if now - p[0] <= self.KEEP]
+        self.prev = cur
+        tmp = h.RUN + "/traffic.json.tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.points, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, h.RUN + "/traffic.json")
+
+
 def write_stats(seen):
     now = time.time()
     data = {"time": now, "ks_blocked": ks_counter(),
@@ -173,6 +219,7 @@ def main():
     keep = attach_bpf(sock)  # noqa: F841
     sock.settimeout(1.0)
     m = Matcher()
+    traffic = Traffic()
     seen = {}  # ip -> когда истекает в nft
     last_stats = 0
     while True:
@@ -180,6 +227,10 @@ def main():
         if now - last_stats >= 5:
             m.reload()
             write_stats(seen)
+            try:
+                traffic.sample(m.tun)
+            except OSError:
+                pass
             seen = {ip: exp for ip, exp in seen.items() if exp > now}
             last_stats = now
         try:

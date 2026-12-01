@@ -59,30 +59,61 @@ class WindowTest(unittest.TestCase):
     def setUp(self):
         self.be = Fake()
         window.Prefs.get = lambda self, k, d=None: {"onboarded": True}.get(k, d)
+        window.Prefs.set = lambda self, k, v: None
+        window.i18n.set_lang("ru")
         self.w = window.MainWindow(self.be)
+        self.w.apply_timer.stop()
 
-    def test_fill_and_dirty(self):
+    def wait_apply(self):
+        """Дождаться автоприменения (таймер + фоновый поток)."""
+        import time
+        from PySide6.QtCore import QCoreApplication
+        end = time.time() + 5
+        while time.time() < end and (self.w.apply_timer.isActive() or self.w.applying or self.w.is_dirty()):
+            QCoreApplication.processEvents()
+            time.sleep(0.02)
+
+    def test_auto_apply(self):
         w = self.w
-        self.assertFalse(w.is_dirty())
-        self.assertEqual(len(w.rows), 1)
         w.rows[0].need.switch.setChecked(True)
         a = w.cfg["apps"][0]
         self.assertEqual((a["route"], a["killswitch"], a["require_vpn"]), ("vpn", True, True))
-        self.assertTrue(w.is_dirty() and w.apply_b.isEnabled())
-        w.on_revert()
+        self.assertTrue(w.apply_timer.isActive())
+        self.wait_apply()
         self.assertFalse(w.is_dirty())
+        self.assertTrue(self.be.applied["apps"][0]["require_vpn"])
+        self.assertTrue(w.foot_lbl.text().startswith("Применено"))
 
-    def test_hosts_and_mode(self):
+    def test_hosts_mode_search_compact(self):
         w = self.w
         w.host_in.setText("Example.COM")
         w.add_host()
         self.assertIn("example.com", w.cfg["hosts"])
         w.on_mode("direct")
-        self.assertEqual(w.cfg["mode"], "direct")
-        w.add_app("B", "/b")
+        w.add_app("Steam", "/usr/games/steam")
         self.assertEqual(w.cfg["apps"][-1]["route"], "vpn")
+        row = w.rows[-1]
+        self.assertTrue(row.hint.isVisibleTo(row))  # подсказка: игры лучше напрямую
+        row.apply_hint()
+        self.assertEqual(w.cfg["apps"][-1]["route"], "direct")
+        for i in range(5):
+            w.add_app(f"App{i}", f"/x{i}")
+        self.assertTrue(w.search.isVisibleTo(w))
+        w.search.setText("steam")
+        self.assertEqual([r.isVisibleTo(w) for r in w.rows].count(True), 1)
+        w.compact_b.setChecked(True)
+        self.assertEqual(len(w.rows), len(w.cfg["apps"]))
 
-    def test_status_and_dialogs(self):
+    def test_presets_match(self):
+        from happsplit_ui import presets
+        inst = [("Steam", "/usr/games/steam"), ("AyuGram Desktop", "desktop:com.ayugram.desktop.desktop"),
+                ("Firefox", "/usr/bin/firefox")]
+        games = next(p for p in presets.PRESETS if p["id"] == "games")
+        msg = next(p for p in presets.PRESETS if p["id"] == "messengers")
+        self.assertEqual([f[0] for f in presets.match_apps(games, inst)], ["Steam"])
+        self.assertEqual([f[0] for f in presets.match_apps(msg, inst)], ["AyuGram Desktop"])
+
+    def test_status_dialogs_lang(self):
         w = self.w
         w.status_data = self.be.status()
         w.show_status()
@@ -95,7 +126,24 @@ class WindowTest(unittest.TestCase):
         window.Settings(w)
         for mode in ("light", "dark", "system"):
             window.theme.apply(APP, mode)
+        window.Prefs.get = lambda self, k, d=None: {"onboarded": True, "lang": "en"}.get(k, d)
+        w2 = window.MainWindow(self.be)
+        w2.apply_timer.stop()
+        w2.status_data = self.be.status()
+        w2.show_status()
+        self.assertEqual(w2.st_title.text(), "VPN is on")
+        self.assertEqual(window.i18n.country("DE"), "🇩🇪 Germany")
+        window.i18n.set_lang("ru")
+        self.assertEqual(window.i18n.country("DE"), "🇩🇪 Германия")
+        w.chart.set_points([(0, 100, 50), (60, 2000, 10)])
+        w.chart.grab()
 
+    def test_tray(self):
+        from happsplit_ui import tray
+        tr = tray.Tray(self.be)
+        tr.show({"tun_up": True, "enabled": True, "ks_blocked": 1})
+        tr.show({"tun_up": False, "enabled": True, "ks_blocked": 3})
+        self.assertIn("VPN", tr.status_act.text())
 
 if __name__ == "__main__":
     unittest.main()

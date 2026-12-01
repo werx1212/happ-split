@@ -4,6 +4,8 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
 
+from .i18n import t  # noqa: E402
+
 COLORS = {}  # текущая палитра (заполняет окно при смене темы)
 
 
@@ -114,6 +116,7 @@ class Segmented(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             if tip:
                 b.setToolTip(tip)
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(text) + 40)
             self.group.addButton(b)
             self.buttons[key] = b
             lay.addWidget(b)
@@ -232,3 +235,126 @@ def hbox(*widgets, spacing=8, margins=(0, 0, 0, 0)):
         else:
             lay.addWidget(x)
     return w
+
+
+def human_rate(bps):
+    for unit, k in (("МБ/с", 1 << 20), ("КБ/с", 1 << 10)):
+        if bps >= k:
+            return f"{bps / k:.1f} {t(unit)}"
+    return f"{int(bps)} {t('Б/с')}"
+
+
+class TrafficChart(QWidget):
+    """Две линии за последний час: через VPN и напрямую. points: [(время, vpn, direct)] байт/с."""
+
+    def __init__(self, labels=("через VPN", "напрямую")):
+        super().__init__()
+        self.points = []
+        self.labels = labels
+        self.setMinimumHeight(150)
+
+    def set_points(self, points):
+        self.points = points or []
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(8, 26, -8, -20)
+        c_vpn, c_dir = QColor(COLORS.get("accent", "#2f6fed")), QColor(COLORS.get("ok", "#1f9d55"))
+        muted = QColor(COLORS.get("muted", "#666"))
+        grid = QColor(COLORS.get("border", "#ddd"))
+        p.setPen(grid)
+        for i in range(4):
+            y = r.top() + r.height() * i / 3
+            p.drawLine(r.left(), int(y), r.right(), int(y))
+        f = p.font()
+        f.setPointSizeF(8.5)
+        p.setFont(f)
+        x = r.left()
+        for col, text in ((c_vpn, self.labels[0]), (c_dir, self.labels[1])):
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawRoundedRect(QRectF(x, 6, 10, 10), 3, 3)
+            p.setPen(muted)
+            p.drawText(int(x + 14), 15, text)
+            x += 24 + p.fontMetrics().horizontalAdvance(text)
+        if len(self.points) < 2:
+            return
+        t0, t1 = self.points[0][0], self.points[-1][0]
+        span = max(1.0, t1 - t0)
+        top = max(1.0, max(max(v, d) for _, v, d in self.points)) * 1.15
+        p.setPen(muted)
+        p.drawText(r.right() - 120, 15, 120, 14, Qt.AlignRight, t("макс. ") + human_rate(top / 1.15))
+        for idx, col in ((1, c_vpn), (2, c_dir)):
+            from PySide6.QtGui import QPainterPath, QPen
+            path = QPainterPath()
+            for i, pt in enumerate(self.points):
+                px = r.left() + r.width() * (pt[0] - t0) / span
+                py = r.bottom() - r.height() * pt[idx] / top
+                if i == 0:
+                    path.moveTo(px, py)
+                else:
+                    path.lineTo(px, py)
+            p.setPen(QPen(col, 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+        p.setPen(muted)
+        mins = int(span // 60)
+        p.drawText(r.left(), r.bottom() + 16, t("−{m} мин", m=mins) if mins else t("сейчас"))
+        p.drawText(r.right() - 60, r.bottom() + 4, 60, 14, Qt.AlignRight, t("сейчас"))
+
+
+class PulseDot(Dot):
+    """Индикатор, который мягко пульсирует, пока состояние неизвестно."""
+
+    def __init__(self, size=46):
+        super().__init__(size)
+        from PySide6.QtCore import QTimer
+        self.phase = 0.0
+        self.pulsing = False
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+
+    def set_pulsing(self, on):
+        self.pulsing = on
+        if on and not self.timer.isActive():
+            self.timer.start(40)
+        elif not on:
+            self.timer.stop()
+            self.phase = 0.0
+            self.update()
+
+    def _tick(self):
+        self.phase = (self.phase + 0.04) % 1.0
+        self.update()
+
+    def paintEvent(self, e):
+        if not self.pulsing:
+            return super().paintEvent(e)
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        halo = QColor(self.color)
+        k = 0.5 + 0.5 * math.sin(self.phase * 2 * math.pi)
+        halo.setAlpha(int(30 + 70 * k))
+        p.setBrush(halo)
+        p.drawEllipse(self.rect())
+        p.setBrush(self.color)
+        m = self.width() * (0.22 + 0.06 * k)
+        p.drawEllipse(QRectF(m, m, self.width() - 2 * m, self.height() - 2 * m))
+
+
+def fade_in(widget, ms=220):
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+    eff = QGraphicsOpacityEffect(widget)
+    widget.setGraphicsEffect(eff)
+    anim = QPropertyAnimation(eff, b"opacity", widget)
+    anim.setDuration(ms)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setEasingCurve(QEasingCurve.OutCubic)
+    anim.finished.connect(lambda: widget.setGraphicsEffect(None))
+    anim.start()
+    widget._fade = anim

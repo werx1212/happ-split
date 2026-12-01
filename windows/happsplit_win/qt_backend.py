@@ -66,6 +66,8 @@ class WindowsBackend(Backend):
         exe = sys.executable if getattr(sys, "frozen", False) else None
         if exe and not S.task_installed():
             S.install_task(exe)
+        if exe and not S.tray_task_installed():
+            S.install_tray_task(exe)
         return True, (f"Готово. Kill switch: {st['ks_rules']} прогр., адресов напрямую: {st['routes']}."
                       + ("" if exe else "\nФоновая задача не установлена (запуск не из .exe)."))
 
@@ -131,5 +133,37 @@ class WindowsBackend(Backend):
 
     def file_to_key(self, path):
         return C.clean_exe(path)
+
+    def drop_to_app(self, path):
+        """.exe или ярлык .lnk (берём программу, на которую он указывает)."""
+        name = os.path.splitext(os.path.basename(path))[0]
+        if path.lower().endswith(".lnk"):
+            out = S.ps("(New-Object -ComObject WScript.Shell).CreateShortcut(" +
+                       "'" + path.replace("'", "''") + "').TargetPath").strip()
+            if not out.lower().endswith(".exe"):
+                raise ValueError("Ярлык указывает не на программу (.exe)")
+            path = out
+        return name, C.clean_exe(path)
+
+    def activity(self, cfg):
+        """Запущены ли программы из списка и сколько у них TCP-соединений."""
+        keys = {a["path"].lower(): a["path"] for a in cfg.get("apps", [])}
+        if not keys:
+            return {}
+        rows = S.ps_json(
+            "$c = Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | "
+            "Group-Object OwningProcess -AsHashTable -AsString; "
+            "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path } | ForEach-Object { "
+            "[pscustomobject]@{path=$_.Path; conns=@($c[[string]$_.Id]).Where({$_}).Count} } | ConvertTo-Json -Compress")
+        out = {k: {"running": False, "conns": 0} for k in keys.values()}
+        for r in rows:
+            k = keys.get(str(r.get("path", "")).lower())
+            if k:
+                out[k]["running"] = True
+                out[k]["conns"] += int(r.get("conns") or 0)
+        return out
+
+    def traffic(self):
+        return [tuple(x) for x in (C.load_json(C.TRAFFIC, []) or [])]
 
 

@@ -5,20 +5,22 @@ import os
 import threading
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea,
-                               QTabWidget, QVBoxLayout, QWidget, QInputDialog)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea,
+                               QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
-from . import theme
+from . import i18n, logo, presets, theme
 from . import widgets as W
 from .backend import Prefs
+from .i18n import t
 
-ROUTE_ITEMS = [("default", "Как в режиме"), ("vpn", "Через VPN"), ("direct", "Напрямую")]
+ROUTE_KEYS = ["default", "vpn", "direct"]
+ROUTE_TEXT = {"default": "Как в режиме", "vpn": "Через VPN", "direct": "Напрямую"}
 MODE_TEXT = {
     "vpn": "Все программы идут через VPN. Ниже можно выбрать исключения, которым нужно напрямую.",
     "direct": "Все программы идут напрямую, мимо VPN. Ниже выберите те, которым нужен VPN.",
 }
+APPLY_DELAY_MS = 1200
 
 
 class Bridge(QObject):
@@ -38,6 +40,9 @@ BRIDGE = None
 
 
 def run_async(fn, cb):
+    global BRIDGE
+    BRIDGE = BRIDGE or Bridge()
+
     def work():
         try:
             res = fn()
@@ -53,81 +58,120 @@ def effective(app, mode):
 
 def explain(app, mode):
     if app.get("require_vpn"):
-        return ("Откроется только при включённом VPN. Если VPN упадёт, интернет у программы пропадёт, "
-                "и Happ Split спросит, закрыть ли её.")
+        return t("Откроется только при включённом VPN. Если VPN упадёт, интернет у программы пропадёт, "
+                 "и Happ Split спросит, закрыть ли её.")
     eff = effective(app, mode)
     if eff == "direct":
-        return "Идёт напрямую, мимо VPN."
+        return t("Идёт напрямую, мимо VPN.")
     if app.get("killswitch"):
-        return "Идёт через VPN. Если VPN упадёт, интернет у программы пропадёт (не уйдёт мимо VPN)."
-    return "Идёт через VPN. Если VPN упадёт, программа продолжит работать напрямую."
+        return t("Идёт через VPN. Если VPN упадёт, интернет у программы пропадёт (не уйдёт мимо VPN).")
+    return t("Идёт через VPN. Если VPN упадёт, программа продолжит работать напрямую.")
 
 
-# ---------- карточка приложения ----------
+# ---------- карточка программы ----------
 
 class AppRow(QFrame):
-    def __init__(self, win, app):
+    def __init__(self, win, app, animate=False):
         super().__init__()
         self.win, self.app = win, app
         self.setProperty("card", "true")
         be = win.backend
+        compact = win.prefs.get("compact", False)
         icon = be.app_icon(app["path"]) or W.avatar(app.get("name") or "?")
+        isz = 24 if compact else 36
 
         ico = QLabel()
-        ico.setPixmap(icon.pixmap(36, 36))
-        ico.setFixedSize(40, 40)
+        ico.setPixmap(icon.pixmap(isz, isz))
+        ico.setFixedSize(isz + 4, isz + 4)
         name = W.label(app.get("name") or os.path.basename(app["path"]), "h2")
         where = W.label(be.describe_key(app["path"]), "faint")
         where.setToolTip(app["path"])
+        self.activity = W.label("", "faint")
         self.note = W.label("", "muted", wrap=True)
+        self.hint = W.label("", "pill-warn", wrap=True)
+        self.hint_btn = W.button(t("Сделать так"), "flat")
+        self.hint_btn.clicked.connect(self.apply_hint)
 
         self.route = QComboBox()
-        for key, text in ROUTE_ITEMS:
-            self.route.addItem(text, key)
+        for key in ROUTE_KEYS:
+            self.route.addItem(t(ROUTE_TEXT[key]), key)
         if not be.can_direct_apps:
             item = self.route.model().item(2)
             item.setEnabled(False)
-            item.setToolTip("Нужна версия с драйвером (HappSplit-Full.exe)")
-        self.route.setToolTip("Как эта программа выходит в интернет")
-        self.ks = W.Labeled("Kill switch", "Если VPN упадёт, у программы пропадёт интернет, "
-                                           "а не пойдёт мимо VPN")
-        self.need = W.Labeled("Только с VPN", "Не запускать программу, пока VPN не включён")
-        remove = W.button("✕", "icon", "Убрать из списка")
+            item.setToolTip(t("Нужна версия с драйвером (HappSplit-Full.exe)"))
+        self.route.setToolTip(t("Как эта программа выходит в интернет"))
+        self.ks = W.Labeled(t("Kill switch"), t("Если VPN упадёт, у программы пропадёт интернет, а не пойдёт мимо VPN"))
+        self.need = W.Labeled(t("Только с VPN"), t("Не запускать программу, пока VPN не включён"))
+        remove = W.button("✕", "icon", t("Убрать из списка"))
         remove.setFixedSize(28, 28)
         remove.clicked.connect(lambda: win.remove_app(self.app))
 
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        top.addWidget(ico)
-        top.addWidget(W.vbox(name, where, spacing=0), 1)
-        top.addWidget(self.route)
-        top.addWidget(remove, 0, Qt.AlignTop)
-        opts = QHBoxLayout()
-        opts.setSpacing(18)
-        opts.addSpacing(50)
-        opts.addWidget(self.ks)
-        opts.addWidget(self.need)
-        opts.addStretch(1)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(6)
-        lay.addLayout(top)
-        lay.addLayout(opts)
-        note_row = QHBoxLayout()
-        note_row.addSpacing(50)
-        note_row.addWidget(self.note, 1)
-        lay.addLayout(note_row)
+        lay.setSpacing(4 if compact else 6)
+        if compact:
+            lay.setContentsMargins(10, 6, 10, 6)
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addWidget(ico)
+            row.addWidget(W.vbox(name, self.activity, spacing=0), 1)
+            row.addWidget(self.ks)
+            row.addWidget(self.need)
+            row.addWidget(self.route)
+            row.addWidget(remove)
+            lay.addLayout(row)
+            self.note.hide()
+            where.hide()
+        else:
+            lay.setContentsMargins(12, 10, 12, 10)
+            top = QHBoxLayout()
+            top.setSpacing(10)
+            top.addWidget(ico)
+            top.addWidget(W.vbox(name, where, self.activity, spacing=0), 1)
+            top.addWidget(self.route, 0, Qt.AlignTop)
+            top.addWidget(remove, 0, Qt.AlignTop)
+            opts = QHBoxLayout()
+            opts.setSpacing(18)
+            opts.addSpacing(50)
+            opts.addWidget(self.ks)
+            opts.addWidget(self.need)
+            opts.addStretch(1)
+            lay.addLayout(top)
+            lay.addLayout(opts)
+            for w in (self.note,):
+                r = QHBoxLayout()
+                r.addSpacing(50)
+                r.addWidget(w, 1)
+                lay.addLayout(r)
+        hint_row = QHBoxLayout()
+        hint_row.addSpacing(0 if compact else 50)
+        hint_row.addWidget(self.hint, 1)
+        hint_row.addWidget(self.hint_btn)
+        lay.addLayout(hint_row)
 
         self.refresh()
         self.route.currentIndexChanged.connect(self.on_route)
         self.ks.switch.toggled.connect(self.on_ks)
         self.need.switch.toggled.connect(self.on_need)
+        if animate:
+            W.fade_in(self)
+
+    def suggestion(self):
+        h = presets.hint_for(self.app.get("name", ""), self.app["path"])
+        if not h or self.app.get("hint_dismissed"):
+            return None
+        route, txt = h
+        if route == "direct" and not self.win.backend.can_direct_apps:
+            return None
+        cur = effective(self.app, self.win.mode())
+        if cur == route and (route == "direct" or self.app.get("killswitch")):
+            return None
+        return route, presets.text(txt, i18n.LANG)
 
     def refresh(self):
         a = self.app
         for w in (self.route, self.ks.switch, self.need.switch):
             w.blockSignals(True)
-        self.route.setCurrentIndex([k for k, _ in ROUTE_ITEMS].index(a["route"]))
+        self.route.setCurrentIndex(ROUTE_KEYS.index(a["route"]))
         self.ks.switch.setChecked(bool(a.get("killswitch")))
         self.need.switch.setChecked(bool(a.get("require_vpn")))
         eff = effective(a, self.win.mode())
@@ -137,6 +181,33 @@ class AppRow(QFrame):
         for w in (self.route, self.ks.switch, self.need.switch):
             w.blockSignals(False)
         self.note.setText(explain(a, self.win.mode()))
+        sug = self.suggestion()
+        self.hint.setVisible(bool(sug))
+        self.hint_btn.setVisible(bool(sug))
+        if sug:
+            self.hint.setText("💡 " + sug[1])
+        self.setToolTip(explain(a, self.win.mode()) if self.win.prefs.get("compact", False) else "")
+
+    def set_activity(self, info):
+        if not info:
+            self.activity.setText("")
+        elif info.get("running"):
+            self.activity.setText("● " + t("запущена · соединений: {n}", n=info.get("conns", 0)))
+        else:
+            self.activity.setText(t("не запущена"))
+
+    def apply_hint(self):
+        sug = self.suggestion()
+        if sug:
+            route = sug[0]
+            self.app["route"] = route
+            if route == "vpn":
+                self.app["killswitch"] = True
+            if route == "direct":
+                self.app["killswitch"] = False
+                self.app["require_vpn"] = False
+        self.win.changed()
+        self.refresh()
 
     def on_route(self, _i):
         self.app["route"] = self.route.currentData()
@@ -163,21 +234,29 @@ class AppRow(QFrame):
 class MainWindow(QWidget):
     def __init__(self, backend):
         super().__init__()
-        global BRIDGE
-        BRIDGE = BRIDGE or Bridge()
         self.backend = backend
         self.prefs = Prefs()
+        i18n.set_lang(self.prefs.get("lang", "system"))
+        backend.remember_password = bool(self.prefs.get("remember_password", False))
         self.setObjectName("root")
         self.setWindowTitle("Happ Split")
-        self.setWindowIcon(QIcon.fromTheme("network-vpn", W.avatar("H")))
-        self.resize(760, 780)
-        self.setMinimumWidth(620)
+        self.setWindowIcon(logo.icon())
+        self.resize(780, 820)
+        self.setMinimumWidth(640)
+        self.setAcceptDrops(True)
         self.apply_theme()
 
         self.cfg = self.load()
         self.saved = copy.deepcopy(self.cfg)
         self.status_data = None
-        self.ip_result = None
+        self.applying = False
+        self.pending = False
+        self.last_error = None
+        self.rows = []
+
+        self.apply_timer = QTimer(self)
+        self.apply_timer.setSingleShot(True)
+        self.apply_timer.timeout.connect(self.do_apply)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 14, 18, 14)
@@ -195,9 +274,10 @@ class MainWindow(QWidget):
         self.tabs = QTabWidget()
         self.tabs.addTab(self.apps_page(), "")
         self.tabs.addTab(self.hosts_page(), "")
+        self.tabs.addTab(self.traffic_page(), t("Трафик"))
         if backend.can_processes:
-            self.tabs.addTab(self.procs_page(), "Запущенные")
-            self.tabs.currentChanged.connect(lambda i: i == 2 and self.fill_procs())
+            self.tabs.addTab(self.procs_page(), t("Запущенные"))
+        self.tabs.currentChanged.connect(self.on_tab)
         root.addWidget(self.tabs, 1)
         root.addWidget(self.footer())
 
@@ -208,6 +288,7 @@ class MainWindow(QWidget):
         self.timer.start(5000)
         if not self.prefs.get("onboarded"):
             QTimer.singleShot(300, self.show_onboarding)
+        QTimer.singleShot(1200, self.on_check)  # проверка IP сразу при открытии
 
     # --- оформление ---
     def apply_theme(self):
@@ -222,32 +303,34 @@ class MainWindow(QWidget):
         except Exception:  # noqa: BLE001
             return self.backend.validate({})
 
-    # --- шапка ---
+    # --- шапка и состояние ---
     def header(self):
+        mark = QLabel()
+        mark.setPixmap(logo.pixmap(36))
         title = W.label("Happ Split", "title")
-        sub = W.label("Раздельное туннелирование для Happ", "muted")
-        help_b = W.button("?", "icon", "Как пользоваться")
+        sub = W.label(t("Раздельное туннелирование для Happ"), "muted")
+        help_b = W.button("?", "icon", t("Как пользоваться"))
         help_b.setFixedSize(32, 32)
         help_b.clicked.connect(self.show_onboarding)
-        set_b = W.button("⚙", "icon", "Настройки")
+        set_b = W.button("⚙", "icon", t("Настройки"))
         set_b.setFixedSize(32, 32)
         set_b.clicked.connect(self.show_settings)
-        return W.hbox(W.vbox(title, sub, spacing=0), None, help_b, set_b)
+        return W.hbox(mark, W.vbox(title, sub, spacing=0), None, help_b, set_b, spacing=10)
 
     def status_card(self):
         self.st_card = W.card("status-off")
-        self.st_dot = W.Dot()
-        self.st_title = W.label("Проверяю…", "title")
+        self.st_dot = W.PulseDot()
+        self.st_dot.set_pulsing(True)
+        self.st_title = W.label(t("Проверяю…"), "title")
         self.st_sub = W.label("", "muted", wrap=True)
         self.st_ip = W.label("", "muted", wrap=True)
         self.st_ip.setTextFormat(Qt.RichText)
         self.enabled = W.Switch()
-        self.enabled.setToolTip("Выключите, чтобы Happ Split перестал вмешиваться в сеть")
+        self.enabled.setToolTip(t("Выключите, чтобы Happ Split перестал вмешиваться в сеть"))
         self.enabled.toggled.connect(self.on_enabled)
-        self.check_b = W.button("Проверить IP", None, "Показать внешний IP через VPN и напрямую")
+        self.check_b = W.button(t("Проверить IP"), None, t("Показать внешний IP через VPN и напрямую"))
         self.check_b.clicked.connect(self.on_check)
-        right = W.vbox(W.hbox(W.label("Happ Split", "muted"), self.enabled, spacing=6), self.check_b,
-                       spacing=8)
+        right = W.vbox(W.hbox(W.label("Happ Split", "muted"), self.enabled, spacing=6), self.check_b, spacing=8)
         lay = QHBoxLayout(self.st_card)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(14)
@@ -258,31 +341,45 @@ class MainWindow(QWidget):
 
     def mode_card(self):
         c = W.card()
-        self.mode_seg = W.Segmented([("vpn", "Всё через VPN", "Исключения — ниже"),
-                                     ("direct", "Всё напрямую", "Через VPN — только выбранные")])
+        self.mode_seg = W.Segmented([("vpn", t("Всё через VPN"), t("Исключения — ниже")),
+                                     ("direct", t("Всё напрямую"), t("Через VPN — только выбранные"))])
         self.mode_seg.changed.connect(self.on_mode)
         if not self.backend.can_direct_apps:
-            self.mode_seg.set_enabled_key("direct", False, "Нужна версия с драйвером (HappSplit-Full.exe)")
+            self.mode_seg.set_enabled_key("direct", False, t("Нужна версия с драйвером (HappSplit-Full.exe)"))
         self.mode_text = W.label("", "muted", wrap=True)
         lay = QVBoxLayout(c)
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(8)
-        lay.addWidget(W.hbox(W.label("Остальные программы", "h2"), None, self.mode_seg))
+        lay.addWidget(W.hbox(W.label(t("Остальные программы"), "h2"), None, self.mode_seg))
         lay.addWidget(self.mode_text)
         return c
 
-    # --- приложения ---
+    # --- программы ---
     def apps_page(self):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 10, 0, 0)
         lay.setSpacing(8)
-        add = W.button("+  Добавить программу", "primary")
+        add = W.button(t("+  Добавить программу"), "primary")
         menu = QMenu(add)
-        menu.addAction("Из установленных…", self.add_from_menu)
-        menu.addAction("Выбрать файл…", self.add_file)
+        menu.addAction(t("Из установленных…"), self.add_from_menu)
+        menu.addAction(t("Выбрать файл…"), self.add_file)
+        menu.addSeparator()
+        menu.addAction(t("Шаблоны…"), self.show_presets)
         add.setMenu(menu)
-        lay.addWidget(W.hbox(W.label("Программы с особыми правилами", "muted"), None, add))
+        presets_b = W.button(t("Шаблоны…"), None, t("Готовые наборы: банки напрямую, игры напрямую, мессенджеры через VPN"))
+        presets_b.clicked.connect(self.show_presets)
+        self.compact_b = W.button(t("Компактно"), None, t("Компактный список"))
+        self.compact_b.setCheckable(True)
+        self.compact_b.setChecked(bool(self.prefs.get("compact", False)))
+        self.compact_b.toggled.connect(self.on_compact)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(t("Поиск программы…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter_apps)
+        lay.addWidget(W.hbox(W.label(t("Программы с особыми правилами"), "muted"), None, self.compact_b,
+                             presets_b, add))
+        lay.addWidget(self.search)
         self.apps_box = QVBoxLayout()
         self.apps_box.setSpacing(8)
         self.apps_box.setContentsMargins(0, 0, 4, 0)
@@ -296,13 +393,13 @@ class MainWindow(QWidget):
         self.apps_empty = W.card()
         el = QVBoxLayout(self.apps_empty)
         el.setContentsMargins(20, 22, 20, 22)
-        el.addWidget(W.label("Пока ни одной программы", "h2"), 0, Qt.AlignHCenter)
-        el.addWidget(W.label("Нажмите «Добавить программу» и выберите, как ей выходить в интернет: через VPN "
-                             "или напрямую. Программы, которых нет в списке, идут по режиму выше.",
-                             "muted", wrap=True))
+        el.addWidget(W.label(t("Пока ни одной программы"), "h2"), 0, Qt.AlignHCenter)
+        el.addWidget(W.label(t("Нажмите «Добавить программу» или перетащите ярлык в окно и выберите, как ей выходить "
+                               "в интернет: через VPN или напрямую. Программы, которых нет в списке, идут по режиму "
+                               "выше. Быстрее всего начать с «Шаблонов»."), "muted", wrap=True))
         return page
 
-    def fill_apps(self):
+    def fill_apps(self, animate_key=None):
         while self.apps_box.count():
             it = self.apps_box.takeAt(0)
             if it.widget():
@@ -312,20 +409,37 @@ class MainWindow(QWidget):
             self.apps_box.addWidget(self.apps_empty)
             self.apps_empty.show()
         for a in self.cfg["apps"]:
-            r = AppRow(self, a)
+            r = AppRow(self, a, animate=(a["path"] == animate_key))
             self.rows.append(r)
             self.apps_box.addWidget(r)
         self.apps_box.addStretch(1)
-        self.tabs.setTabText(0, f"Программы ({len(self.cfg['apps'])})")
+        self.tabs.setTabText(0, t("Программы ({n})", n=len(self.cfg["apps"])))
+        self.search.setVisible(len(self.cfg["apps"]) > 5 or bool(self.search.text()))
+        self.filter_apps(self.search.text())
+        self.show_activity(getattr(self, "activity", None))
 
-    def add_app(self, name, key):
-        if any(a["path"] == key for a in self.cfg["apps"]):
-            return
-        route = "vpn" if self.mode() == "direct" else ("direct" if self.backend.can_direct_apps else "vpn")
-        self.cfg["apps"].append({"name": name, "path": key, "route": route, "killswitch": False,
-                                 "require_vpn": False})
+    def filter_apps(self, text):
+        text = (text or "").lower()
+        for r in self.rows:
+            r.setVisible(not text or text in (r.app.get("name") or "").lower() or text in r.app["path"].lower())
+
+    def on_compact(self, on):
+        self.prefs.set("compact", on)
         self.fill_apps()
-        self.changed()
+
+    def add_app(self, name, key, route=None, killswitch=None, refill=True):
+        if any(a["path"] == key for a in self.cfg["apps"]):
+            return False
+        if route is None:
+            route = "vpn" if self.mode() == "direct" else ("direct" if self.backend.can_direct_apps else "vpn")
+        if route == "direct" and not self.backend.can_direct_apps:
+            route = "vpn"
+        self.cfg["apps"].append({"name": name, "path": key, "route": route,
+                                 "killswitch": bool(killswitch) and route == "vpn", "require_vpn": False})
+        if refill:
+            self.fill_apps(animate_key=key)
+            self.changed()
+        return True
 
     def remove_app(self, app):
         self.cfg["apps"] = [a for a in self.cfg["apps"] if a is not app]
@@ -334,10 +448,10 @@ class MainWindow(QWidget):
 
     def add_from_menu(self):
         dlg = QDialog(self)
-        dlg.setWindowTitle("Добавить программу")
+        dlg.setWindowTitle(t("Добавить программу"))
         dlg.resize(460, 560)
         search = QLineEdit()
-        search.setPlaceholderText("Поиск…")
+        search.setPlaceholderText(t("Поиск…"))
         lst = QListWidget()
         lst.setIconSize(QSize(24, 24))
         lst.setSelectionMode(QListWidget.ExtendedSelection)
@@ -346,10 +460,10 @@ class MainWindow(QWidget):
             it.setData(Qt.UserRole, key)
             it.setToolTip(shown)
             lst.addItem(it)
-        search.textChanged.connect(lambda t: [lst.item(i).setHidden(t.lower() not in lst.item(i).text().lower())
+        search.textChanged.connect(lambda s: [lst.item(i).setHidden(s.lower() not in lst.item(i).text().lower())
                                               for i in range(lst.count())])
-        ok = W.button("Добавить", "primary")
-        cancel = W.button("Отмена")
+        ok = W.button(t("Добавить"), "primary")
+        cancel = W.button(t("Отмена"))
         ok.clicked.connect(dlg.accept)
         cancel.clicked.connect(dlg.reject)
         lst.itemDoubleClicked.connect(lambda *_: dlg.accept())
@@ -362,15 +476,91 @@ class MainWindow(QWidget):
                 self.add_app(it.text(), it.data(Qt.UserRole))
 
     def add_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Выберите программу", "", self.backend.exe_filter)
-        if not path:
-            return
+        path, _ = QFileDialog.getOpenFileName(self, t("Выберите программу"), "", self.backend.exe_filter)
+        if path:
+            self.add_path(path)
+
+    def add_path(self, path):
         try:
-            key = self.backend.file_to_key(path)
+            name, key = self.backend.drop_to_app(path)
         except ValueError as e:
             QMessageBox.warning(self, "Happ Split", str(e))
             return
-        self.add_app(os.path.splitext(os.path.basename(path))[0], key)
+        self.add_app(name, key)
+
+    # перетаскивание ярлыков и программ
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for url in e.mimeData().urls():
+            if url.isLocalFile():
+                self.add_path(url.toLocalFile())
+        self.tabs.setCurrentIndex(0)
+
+    # --- шаблоны ---
+    def show_presets(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle(t("Шаблоны"))
+        dlg.setMinimumWidth(560)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(W.label(t("Отметьте нужные наборы — программы и сайты добавятся в список. Потом их можно "
+                                "поменять."), "muted", wrap=True))
+        installed = self.backend.menu_apps()
+        boxes = []
+        for p in presets.PRESETS:
+            found = presets.match_apps(p, installed)
+            if p["apps"] and not found and not p["hosts"]:
+                details = t("подходящих программ не найдено")
+            else:
+                parts = []
+                if p["hosts"]:
+                    parts.append(t("сайтов: {n}", n=len(p["hosts"])))
+                if found:
+                    parts.append(t("программ найдено: {names}", names=", ".join(sorted({f[0] for f in found}))))
+                elif p["apps"]:
+                    parts.append(t("подходящих программ не найдено"))
+                details = " · ".join(parts)
+            needs_direct = any(r["route"] == "direct" for r in p["apps"])
+            cb = QCheckBox(presets.text(p["title"], i18n.LANG))
+            cb.setStyleSheet("font-weight: 600;")
+            usable = bool(p["hosts"]) or bool(found)
+            if needs_direct and not self.backend.can_direct_apps and not p["hosts"]:
+                usable = False
+                details = t("Нужна версия с драйвером (HappSplit-Full.exe)")
+            cb.setEnabled(usable)
+            c = W.card()
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.setSpacing(2)
+            cl.addWidget(cb)
+            cl.addWidget(W.label(presets.text(p["desc"], i18n.LANG), "muted", wrap=True))
+            cl.addWidget(W.label(details, "faint", wrap=True))
+            lay.addWidget(c)
+            boxes.append((cb, p, found))
+        ok = W.button(t("Добавить выбранное"), "primary")
+        cancel = W.button(t("Отмена"))
+        ok.clicked.connect(dlg.accept)
+        cancel.clicked.connect(dlg.reject)
+        lay.addWidget(W.hbox(None, cancel, ok))
+        if not dlg.exec():
+            return
+        added_key = None
+        for cb, p, found in boxes:
+            if not cb.isChecked():
+                continue
+            for h in p["hosts"]:
+                if h not in self.cfg["hosts"]:
+                    self.cfg["hosts"].append(h)
+            for name, key, rule in found:
+                if self.add_app(name, key, rule["route"], rule.get("killswitch"), refill=False):
+                    added_key = key
+        self.fill_apps(animate_key=added_key)
+        self.fill_hosts()
+        self.changed()
 
     # --- сайты и IP ---
     def hosts_page(self):
@@ -378,21 +568,22 @@ class MainWindow(QWidget):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 10, 0, 0)
         lay.setSpacing(8)
-        lay.addWidget(W.label("Адреса, к которым любая программа ходит напрямую, мимо VPN. Например, ваш "
-                              "SSH-сервер или сайт, который не открывается через VPN. "
-                              "*.example.com — сайт вместе со всеми поддоменами.", "muted", wrap=True))
+        lay.addWidget(W.label(t("Адреса, к которым любая программа ходит напрямую, мимо VPN. Например, ваш SSH-сервер "
+                                "или сайт, который не открывается через VPN. *.example.com — сайт вместе со всеми "
+                                "поддоменами."), "muted", wrap=True))
         self.host_in = QLineEdit()
-        self.host_in.setPlaceholderText("example.com, *.example.com, 1.2.3.4 или 1.2.3.0/24")
+        self.host_in.setPlaceholderText(t("example.com, *.example.com, 1.2.3.4 или 1.2.3.0/24"))
         self.host_in.returnPressed.connect(self.add_host)
-        add = W.button("Добавить", "primary")
+        add = W.button(t("Добавить"), "primary")
         add.clicked.connect(self.add_host)
         row = QHBoxLayout()
         row.addWidget(self.host_in, 1)
         row.addWidget(add)
         lay.addLayout(row)
         self.hosts_list = QListWidget()
+        self.hosts_list.setSelectionMode(QListWidget.ExtendedSelection)
         lay.addWidget(self.hosts_list, 1)
-        rm = W.button("Убрать выбранное")
+        rm = W.button(t("Убрать выбранное"))
         rm.clicked.connect(self.remove_host)
         lay.addWidget(W.hbox(None, rm))
         return page
@@ -401,7 +592,7 @@ class MainWindow(QWidget):
         self.hosts_list.clear()
         for h in self.cfg["hosts"]:
             self.hosts_list.addItem(h)
-        self.tabs.setTabText(1, f"Сайты и IP напрямую ({len(self.cfg['hosts'])})")
+        self.tabs.setTabText(1, t("Сайты и IP напрямую ({n})", n=len(self.cfg["hosts"])))
 
     def add_host(self):
         v = self.host_in.text().strip()
@@ -424,13 +615,36 @@ class MainWindow(QWidget):
         self.fill_hosts()
         self.changed()
 
-    # --- процессы ---
+    # --- трафик и процессы ---
+    def traffic_page(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.addWidget(W.label(t("Трафик за последний час"), "h2"))
+        c = W.card()
+        cl = QVBoxLayout(c)
+        cl.setContentsMargins(8, 8, 8, 8)
+        self.chart = W.TrafficChart((t("через VPN"), t("напрямую")))
+        cl.addWidget(self.chart)
+        lay.addWidget(c, 1)
+        self.traffic_note = W.label("", "faint", wrap=True)
+        lay.addWidget(self.traffic_note)
+        return page
+
+    def fill_traffic(self):
+        def done(points):
+            if isinstance(points, Exception):
+                points = []
+            self.chart.set_points(points)
+            self.traffic_note.setText("" if points else t("Нет данных о трафике: служба Happ Split ещё не собрала их."))
+        run_async(self.backend.traffic, done)
+
     def procs_page(self):
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 10, 0, 0)
-        lay.addWidget(W.label("Запущенные программы с особым маршрутом. Если нужной здесь нет, она открыта "
-                              "до настройки: закройте её полностью и откройте снова.", "muted", wrap=True))
+        lay.addWidget(W.label(t("Запущенные программы с особым маршрутом. Если нужной здесь нет, она открыта до "
+                                "настройки: закройте её полностью и откройте снова."), "muted", wrap=True))
         self.procs = QListWidget()
         lay.addWidget(self.procs, 1)
         return page
@@ -440,16 +654,22 @@ class MainWindow(QWidget):
         for pid, name, route in self.backend.processes():
             self.procs.addItem(f"{name}   ·   {route}   ·   PID {pid}")
 
-    # --- низ ---
-    def footer(self):
-        self.dirty_lbl = W.label("", "muted")
-        self.apply_b = W.button("Применить", "primary")
-        self.apply_b.clicked.connect(self.on_apply)
-        self.revert_b = W.button("Отменить изменения", "flat")
-        self.revert_b.clicked.connect(self.on_revert)
-        return W.hbox(self.dirty_lbl, None, self.revert_b, self.apply_b)
+    def on_tab(self, i):
+        w = self.tabs.widget(i)
+        if w is getattr(self, "procs", None) or (self.backend.can_processes and i == 3):
+            self.fill_procs()
+        elif i == 2:
+            self.fill_traffic()
 
-    # --- состояние ---
+    # --- низ: применение ---
+    def footer(self):
+        self.foot_lbl = W.label("", "muted")
+        self.retry_b = W.button(t("Повторить"), "flat")
+        self.retry_b.clicked.connect(self.do_apply)
+        self.revert_b = W.button(t("Вернуть как было"), "flat")
+        self.revert_b.clicked.connect(self.on_revert)
+        return W.hbox(self.foot_lbl, None, self.revert_b, self.retry_b)
+
     def mode(self):
         return self.cfg.get("mode", "vpn")
 
@@ -458,20 +678,74 @@ class MainWindow(QWidget):
         self.enabled.setChecked(self.cfg.get("enabled", True))
         self.enabled.blockSignals(False)
         self.mode_seg.set(self.mode())
-        self.mode_text.setText(MODE_TEXT[self.mode()])
+        self.mode_text.setText(t(MODE_TEXT[self.mode()]))
         self.fill_apps()
         self.fill_hosts()
-        self.changed(mark=False)
+        self.show_footer()
 
     def is_dirty(self):
         return json.dumps(self.cfg, sort_keys=True) != json.dumps(self.saved, sort_keys=True)
 
-    def changed(self, mark=True):
-        dirty = self.is_dirty()
-        self.apply_b.setEnabled(dirty)
-        self.revert_b.setVisible(dirty)
-        self.dirty_lbl.setText("Есть изменения — нажмите «Применить»" if dirty else "Все изменения применены")
+    def changed(self):
+        """Любая правка: применяем сами через небольшую паузу (несколько правок подряд — одно применение)."""
+        self.last_error = None
+        if self.is_dirty():
+            self.apply_timer.start(APPLY_DELAY_MS)
+        else:
+            self.apply_timer.stop()
+        self.show_footer()
         self.update_banner()
+
+    def show_footer(self, text=None):
+        err = self.last_error is not None
+        self.retry_b.setVisible(err)
+        self.revert_b.setVisible(err)
+        if text is None:
+            if self.applying:
+                text = t("Применяю…")
+            elif err:
+                text = t("Не применено: {msg}", msg=self.last_error)
+            elif self.is_dirty():
+                text = t("Изменения применятся через секунду…")
+            else:
+                text = t("Применено ✓")
+        self.foot_lbl.setText(text)
+
+    def do_apply(self):
+        if self.applying:
+            self.pending = True
+            return
+        try:
+            cfg = self.backend.validate(self.cfg)
+        except (ValueError, KeyError, TypeError) as e:
+            self.last_error = str(e)
+            self.show_footer()
+            return
+        if self.backend.can_driver and self.backend.needs_driver(cfg) and not cfg.get("driver"):
+            cfg["driver"] = True
+            self.cfg["driver"] = True
+        routes_changed = [a["route"] for a in cfg["apps"]] != [a.get("route") for a in self.saved.get("apps", [])]
+        self.applying = True
+        self.show_footer()
+        snapshot = copy.deepcopy(self.cfg)
+
+        def done(res):
+            self.applying = False
+            ok, msg = (False, str(res)) if isinstance(res, Exception) else res
+            if ok:
+                self.saved = snapshot
+                self.last_error = None
+                self.show_footer(t("Применено ✓  Программы, у которых меняли маршрут, закройте и откройте снова.")
+                                 if routes_changed and cfg["apps"] else None)
+            else:
+                self.last_error = (msg or "").splitlines()[-1] if msg else "?"
+                self.show_footer()
+            if self.pending or (ok and self.is_dirty()):
+                self.pending = False
+                self.apply_timer.start(300)
+            self.poll()
+
+        run_async(lambda: self.backend.apply(cfg), done)
 
     def on_enabled(self, on):
         self.cfg["enabled"] = on
@@ -479,97 +753,80 @@ class MainWindow(QWidget):
 
     def on_mode(self, key):
         self.cfg["mode"] = key
-        self.mode_text.setText(MODE_TEXT[key])
-        for r in getattr(self, "rows", []):
+        self.mode_text.setText(t(MODE_TEXT[key]))
+        for r in self.rows:
             r.refresh()
         self.changed()
 
     def on_revert(self):
         self.cfg = copy.deepcopy(self.saved)
+        self.last_error = None
+        self.apply_timer.stop()
         self.fill_all()
 
-    def on_apply(self):
-        try:
-            cfg = self.backend.validate(self.cfg)
-        except (ValueError, KeyError, TypeError) as e:
-            QMessageBox.warning(self, "Happ Split", str(e))
-            return
-        if self.backend.can_driver and self.backend.needs_driver(cfg) and not cfg.get("driver"):
-            cfg["driver"] = True
-            self.cfg["driver"] = True
-        self.apply_b.setEnabled(False)
-        self.apply_b.setText("Применяю…")
-
-        def done(res):
-            self.apply_b.setText("Применить")
-            if isinstance(res, Exception):
-                ok, msg = False, str(res)
-            else:
-                ok, msg = res
-            if ok:
-                self.saved = copy.deepcopy(self.cfg)
-                restart = any(a.get("route") for a in cfg["apps"])
-                QMessageBox.information(self, "Готово", msg + ("\n\nПрограммы, у которых вы меняли настройки, "
-                                                               "закройте полностью и откройте снова."
-                                                               if restart else ""))
-            else:
-                QMessageBox.warning(self, "Не удалось применить", msg)
-            self.changed()
-            self.poll()
-
-        run_async(lambda: self.backend.apply(cfg), done)
-
+    # --- проверка IP и опрос ---
     def on_check(self):
         self.check_b.setEnabled(False)
-        self.check_b.setText("Проверяю…")
+        self.check_b.setText(t("Проверяю…"))
 
         def done(res):
             self.check_b.setEnabled(True)
-            self.check_b.setText("Проверить IP")
+            self.check_b.setText(t("Проверить IP"))
             if isinstance(res, Exception) or not res:
-                self.st_ip.setText("Проверка не удалась")
+                self.st_ip.setText(t("Проверка не удалась"))
                 return
             parts = []
             for r in res:
                 if r.get("error"):
                     parts.append(f"{r['route']}: <i>{r['error']}</i>")
                 else:
-                    parts.append(f"{r['route']}: <b>{r.get('country') or ''}</b> {r.get('ip')}")
+                    parts.append(f"{r['route']}: <b>{i18n.country(r.get('country'))}</b> "
+                                 f"<span style='color:{W.COLORS['faint']}'>{r.get('ip')}</span>")
             text = "<br>".join(parts)
             ips = [r.get("ip") for r in res if r.get("ip")]
             if len(ips) >= 2 and len(set(ips[:2])) == 1:
-                text += (f"<br><span style='color:{W.COLORS['bad']}'>IP одинаковые: туннель Happ не работает "
-                         "или обход не настроен</span>")
+                text += (f"<br><span style='color:{W.COLORS['bad']}'>"
+                         f"{t('IP одинаковые: туннель Happ не работает или обход не настроен')}</span>")
             self.st_ip.setText(text)
 
         run_async(self.backend.check_ip, done)
 
     def poll(self):
         def done(s):
-            if isinstance(s, Exception):
-                s = None
-            self.status_data = s
+            self.status_data = None if isinstance(s, Exception) else s
             self.show_status()
         run_async(self.backend.status, done)
 
+        def act(a):
+            self.activity = None if isinstance(a, Exception) else a
+            self.show_activity(self.activity)
+        run_async(lambda: self.backend.activity(self.cfg), act)
+        if self.tabs.currentIndex() == 2:
+            self.fill_traffic()
+
+    def show_activity(self, act):
+        for r in self.rows:
+            r.set_activity((act or {}).get(r.app["path"]) if act is not None else None)
+
     def show_status(self):
         s = self.status_data
+        self.st_dot.set_pulsing(False)
         if not s:
-            kind, color, title, sub = "status-off", W.COLORS["faint"], "Состояние неизвестно", \
-                "Не удалось получить состояние. Возможно, Happ Split ещё не установлен."
+            kind, color, title, sub = "status-off", W.COLORS["faint"], t("Состояние неизвестно"), \
+                t("Не удалось получить состояние. Возможно, Happ Split ещё не установлен.")
         elif not s.get("enabled", True):
-            kind, color, title, sub = "status-off", W.COLORS["faint"], "Happ Split выключен", \
-                "Все программы идут так, как настроен Happ, без исключений."
+            kind, color, title, sub = "status-off", W.COLORS["faint"], t("Happ Split выключен"), \
+                t("Все программы идут так, как настроен Happ, без исключений.")
         elif not s.get("tun_up"):
-            kind, color, title, sub = "status-bad", W.COLORS["bad"], "VPN выключен", \
-                "Туннель Happ не найден. Программы с kill switch остались без интернета, остальные идут напрямую."
+            kind, color, title, sub = "status-bad", W.COLORS["bad"], t("VPN выключен"), \
+                t("Туннель Happ не найден. Программы с kill switch остались без интернета, остальные идут напрямую.")
         else:
-            kind, color, title = "status-ok", W.COLORS["ok"], "VPN работает"
-            sub = ("Правила действуют" if s.get("rules_active", True) else "Правила не применены")
+            kind, color, title = "status-ok", W.COLORS["ok"], t("VPN работает")
+            sub = t("Правила действуют") if s.get("rules_active", True) else t("Правила не применены")
             if s.get("wan"):
-                sub += f" · обход через {s['wan']}"
+                sub += " · " + t("обход через {wan}", wan=s["wan"])
             if s.get("ks_blocked"):
-                sub += f" · kill switch заблокировал попыток: {s['ks_blocked']}"
+                sub += " · " + t("kill switch заблокировал попыток: {n}", n=s["ks_blocked"])
         self.st_card.setProperty("card", kind)
         W.restyle(self.st_card)
         self.st_dot.set_color(color)
@@ -579,9 +836,6 @@ class MainWindow(QWidget):
 
     def update_banner(self):
         warns = list((self.status_data or {}).get("warnings", []))
-        if self.backend.can_driver is False and self.backend.needs_driver(self.cfg) and \
-                self.backend.platform == "windows":
-            warns.append("Маршрут «Напрямую» для программ работает только в версии с драйвером (HappSplit-Full.exe).")
         self.banner_text.setText("\n".join(warns))
         self.banner.setVisible(bool(warns))
 
@@ -593,44 +847,52 @@ class MainWindow(QWidget):
     def show_settings(self):
         Settings(self).exec()
 
+    def closeEvent(self, e):
+        if self.apply_timer.isActive():  # не потерять последние правки
+            self.apply_timer.stop()
+            self.do_apply()
+        super().closeEvent(e)
+
 
 # ---------- первое знакомство ----------
 
 STEPS = [
     ("Что делает Happ Split",
-     "Happ включает VPN для всего компьютера. Happ Split решает, какие программы и сайты идут через VPN, "
-     "а какие — напрямую, через обычный интернет."),
+     "Happ включает VPN для всего компьютера. Happ Split решает, какие программы и сайты идут через VPN, а какие "
+     "— напрямую, через обычный интернет."),
     ("1. Выберите режим",
-     "«Всё через VPN» — всё идёт через VPN, а вы добавляете исключения, которым нужно напрямую "
-     "(например, банк или игра).\n\n«Всё напрямую» — наоборот: через VPN идут только выбранные программы."),
+     "«Всё через VPN» — всё идёт через VPN, а вы добавляете исключения, которым нужно напрямую (например, банк "
+     "или игра).\n\n«Всё напрямую» — наоборот: через VPN идут только выбранные программы."),
     ("2. Добавьте программы",
-     "Нажмите «Добавить программу» и выберите маршрут:\n• Через VPN или Напрямую;\n"
-     "• Kill switch — если VPN упадёт, у программы пропадёт интернет, а не утечёт мимо VPN;\n"
-     "• Только с VPN — программа вообще не откроется без включённого VPN."),
-    ("3. Нажмите «Применить»",
-     "После этого полностью закройте и снова откройте программы, у которых меняли настройки.\n\n"
-     "Кнопка «Проверить IP» покажет, через какую страну программы выходят в интернет."),
+     "Нажмите «Добавить программу» (или «Шаблоны») и выберите маршрут:\n• Через VPN или Напрямую;\n• Kill switch "
+     "— если VPN упадёт, у программы пропадёт интернет, а не утечёт мимо VPN;\n• Только с VPN — программа вообще "
+     "не откроется без включённого VPN."),
+    ("3. Всё применяется само",
+     "Изменения применяются сразу. Программы, у которых меняли настройки, закройте полностью и откройте снова."
+     "\n\nКнопка «Проверить IP» покажет, через какую страну программы выходят в интернет."),
 ]
 
 
 class Onboarding(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("Как пользоваться")
-        self.setMinimumSize(480, 300)
+        self.setWindowTitle(t("Как пользоваться"))
+        self.setMinimumSize(500, 320)
         self.i = 0
+        pic = QLabel()
+        pic.setPixmap(logo.pixmap(56))
         self.title = W.label("", "title")
         self.text = W.label("", wrap=True)
         self.text.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.dots = W.label("", "faint")
-        self.back = W.button("Назад")
-        self.next = W.button("Далее", "primary")
+        self.back = W.button(t("Назад"))
+        self.next = W.button(t("Далее"), "primary")
         self.back.clicked.connect(lambda: self.go(-1))
         self.next.clicked.connect(lambda: self.go(1))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 20, 24, 18)
         lay.setSpacing(12)
-        lay.addWidget(self.title)
+        lay.addWidget(W.hbox(pic, self.title, None, spacing=12))
         lay.addWidget(self.text, 1)
         lay.addWidget(W.hbox(self.dots, None, self.back, self.next))
         self.go(0)
@@ -640,12 +902,13 @@ class Onboarding(QDialog):
             self.accept()
             return
         self.i = max(0, self.i + d)
-        t, x = STEPS[self.i]
-        self.title.setText(t)
-        self.text.setText(x)
+        title, text = STEPS[self.i]
+        self.title.setText(t(title))
+        self.text.setText(t(text))
         self.dots.setText("  ".join("●" if k == self.i else "○" for k in range(len(STEPS))))
         self.back.setVisible(self.i > 0)
-        self.next.setText("Понятно" if self.i == len(STEPS) - 1 else "Далее")
+        self.next.setText(t("Понятно") if self.i == len(STEPS) - 1 else t("Далее"))
+        W.fade_in(self.text, 160)
 
 
 # ---------- настройки ----------
@@ -655,59 +918,72 @@ class Settings(QDialog):
         super().__init__(win)
         self.win = win
         be = win.backend
-        self.setWindowTitle("Настройки")
-        self.setMinimumWidth(460)
+        self.setWindowTitle(t("Настройки"))
+        self.setMinimumWidth(480)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
         lay.setSpacing(14)
 
         self.theme = QComboBox()
-        for k, t in (("system", "Как в системе"), ("light", "Светлая"), ("dark", "Тёмная")):
-            self.theme.addItem(t, k)
+        for k, text in (("system", "Как в системе"), ("light", "Светлая"), ("dark", "Тёмная")):
+            self.theme.addItem(t(text), k)
         self.theme.setCurrentIndex(["system", "light", "dark"].index(win.prefs.get("theme", "system")))
         self.theme.currentIndexChanged.connect(self.on_theme)
-        lay.addWidget(self.row("Оформление", "Тема окна", self.theme))
+        lay.addWidget(self.row(t("Оформление"), t("Тема окна"), self.theme))
 
+        self.lang = QComboBox()
+        for k, text in (("system", t("Как в системе")), ("ru", "Русский"), ("en", "English")):
+            self.lang.addItem(text, k)
+        self.lang.setCurrentIndex(["system", "ru", "en"].index(win.prefs.get("lang", "system")))
+        self.lang.currentIndexChanged.connect(self.on_lang)
+        lay.addWidget(self.row(t("Язык"), t("Язык интерфейса"), self.lang))
+
+        if be.can_remember_password:
+            self.remember = W.Switch(bool(win.prefs.get("remember_password", False)))
+            self.remember.toggled.connect(self.on_remember)
+            lay.addWidget(self.row(t("Запоминать пароль"), t("Не спрашивать пароль снова в течение 5 минут после ввода."),
+                                   self.remember))
         if be.can_dns_vpn:
             self.dns = W.Switch(win.cfg.get("dns_vpn", True))
             self.dns.toggled.connect(lambda on: self.set_cfg("dns_vpn", on))
-            lay.addWidget(self.row("DNS через VPN", "Провайдер не видит, какие сайты вы открываете. Минус: "
-                                   "локальные имена роутера (*.lan) могут не открываться.", self.dns))
+            lay.addWidget(self.row(t("DNS через VPN"), t("Провайдер не видит, какие сайты вы открываете. Минус: "
+                                                         "локальные имена роутера (*.lan) могут не открываться."),
+                                   self.dns))
         if be.can_driver:
             self.drv = W.Switch(win.cfg.get("driver", False))
             self.drv.toggled.connect(lambda on: self.set_cfg("driver", on))
-            lay.addWidget(self.row("Драйвер WinDivert", "Нужен для маршрута «Напрямую» у программ и режима "
-                                   "«Всё напрямую». Нагружает процессор при большом трафике.", self.drv))
+            lay.addWidget(self.row(t("Драйвер WinDivert"), t("Нужен для маршрута «Напрямую» у программ и режима «Всё "
+                                                             "напрямую». Нагружает процессор при большом трафике."),
+                                   self.drv))
 
-        lay.addWidget(W.label("Профили", "h2"))
-        lay.addWidget(W.label("Сохраните набор настроек, например «Дом» и «Работа», и переключайтесь между ними.",
+        lay.addWidget(W.label(t("Профили"), "h2"))
+        lay.addWidget(W.label(t("Сохраните набор настроек, например «Дом» и «Работа», и переключайтесь между ними."),
                               "muted", wrap=True))
         self.prof = QComboBox()
         self.prof.setMinimumWidth(130)
-        self.prof.setPlaceholderText("нет профилей")
+        self.prof.setPlaceholderText(t("нет профилей"))
         self.fill_profiles()
-        load = W.button("Загрузить")
-        save = W.button("Сохранить как…")
-        delete = W.button("Удалить", "flat")
+        load = W.button(t("Загрузить"))
+        save = W.button(t("Сохранить как…"))
+        delete = W.button(t("Удалить"), "flat")
         load.clicked.connect(self.on_load)
         save.clicked.connect(self.on_save)
         delete.clicked.connect(self.on_delete)
         lay.addWidget(W.hbox(self.prof, load, save, delete, None))
 
-        lay.addWidget(W.label("Файл настроек", "h2"))
-        exp = W.button("Экспорт…")
-        imp = W.button("Импорт…")
+        lay.addWidget(W.label(t("Файл настроек"), "h2"))
+        exp = W.button(t("Экспорт…"))
+        imp = W.button(t("Импорт…"))
         exp.clicked.connect(self.on_export)
         imp.clicked.connect(self.on_import)
         lay.addWidget(W.hbox(exp, imp, None))
-        close = W.button("Готово", "primary")
+        close = W.button(t("Готово"), "primary")
         close.clicked.connect(self.accept)
         lay.addStretch(1)
         lay.addWidget(W.hbox(None, close))
 
     def row(self, title, text, control):
-        return W.hbox(W.vbox(W.label(title, "h2"), W.label(text, "muted", wrap=True), spacing=2), control,
-                      spacing=16)
+        return W.hbox(W.vbox(W.label(title, "h2"), W.label(text, "muted", wrap=True), spacing=2), control, spacing=16)
 
     def set_cfg(self, key, value):
         self.win.cfg[key] = value
@@ -717,6 +993,15 @@ class Settings(QDialog):
         self.win.prefs.set("theme", self.theme.currentData())
         self.win.apply_theme()
         self.win.show_status()
+
+    def on_lang(self):
+        self.win.prefs.set("lang", self.lang.currentData())
+        QMessageBox.information(self, "Happ Split", "Язык сменится после перезапуска окна.\n"
+                                                    "The language will change after reopening the window.")
+
+    def on_remember(self, on):
+        self.win.prefs.set("remember_password", on)
+        self.win.backend.remember_password = on
 
     def fill_profiles(self):
         self.prof.clear()
@@ -730,12 +1015,13 @@ class Settings(QDialog):
         try:
             self.win.cfg = self.win.backend.validate(self.win.backend.load_profile(name))
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Happ Split", f"Профиль не загружен: {e}")
+            QMessageBox.warning(self, "Happ Split", t("Профиль не загружен: {e}", e=e))
             return
         self.win.fill_all()
+        self.win.changed()
 
     def on_save(self):
-        name, ok = QInputDialog.getText(self, "Сохранить профиль", "Название:", text=self.prof.currentText())
+        name, ok = QInputDialog.getText(self, t("Сохранить профиль"), t("Название:"), text=self.prof.currentText())
         if ok and name.strip():
             try:
                 self.win.backend.save_profile(name.strip(), self.win.cfg)
@@ -746,7 +1032,8 @@ class Settings(QDialog):
 
     def on_delete(self):
         name = self.prof.currentText()
-        if name and QMessageBox.question(self, "Happ Split", f"Удалить профиль «{name}»?") == QMessageBox.Yes:
+        if name and QMessageBox.question(self, "Happ Split", t("Удалить профиль «{name}»?", name=name)) \
+                == QMessageBox.Yes:
             try:
                 self.win.backend.delete_profile(name)
             except OSError as e:
@@ -754,29 +1041,47 @@ class Settings(QDialog):
             self.fill_profiles()
 
     def on_export(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Экспорт настроек", "happsplit.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, t("Экспорт…"), "happsplit.json", "JSON (*.json)")
         if path:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(self.win.cfg, f, ensure_ascii=False, indent=2)
 
     def on_import(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Импорт настроек", "", "JSON (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, t("Импорт…"), "", "JSON (*.json)")
         if not path:
             return
         try:
             with open(path, encoding="utf-8") as f:
                 self.win.cfg = self.win.backend.validate(json.load(f))
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Happ Split", f"Файл не подходит: {e}")
+            QMessageBox.warning(self, "Happ Split", t("Файл не подходит: {e}", e=e))
             return
         self.win.fill_all()
+        self.win.changed()
 
 
-def run(backend, argv=None):
+def make_app(argv=None):
     import sys
     app = QApplication.instance() or QApplication(argv or sys.argv)
     app.setApplicationName("Happ Split")
     app.setDesktopFileName("happsplit")
+    app.setWindowIcon(logo.icon())
+    return app
+
+
+def run(backend, argv=None):
+    """Открыть окно. Если Happ Split уже запущен (трей или окно), показываем его окно."""
+    from . import single
+    app = make_app(argv)
+    if single.signal_existing("show"):
+        return 0
     w = MainWindow(backend)
+    single.listen(lambda _msg: (w.showNormal(), w.raise_(), w.activateWindow()))
     w.show()
     return app.exec()
+
+
+def run_with_tray(backend, argv=None):
+    """Окно + значок в трее в одном процессе (закрытие окна оставляет трей)."""
+    from . import tray
+    return tray.run(backend, argv, show_window=True)

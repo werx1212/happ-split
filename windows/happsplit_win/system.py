@@ -164,6 +164,20 @@ def _same(a, b):
 
 
 TASK = "HappSplit"
+TRAY_TASK = "HappSplit Tray"
+
+
+def install_tray_task(exe):
+    """Значок в трее при входе пользователя — сразу с правами администратора, без окна UAC."""
+    import getpass
+    subprocess.run(["schtasks", "/Create", "/TN", TRAY_TASK, "/TR", f'"{exe}" --tray', "/SC", "ONLOGON",
+                    "/RU", getpass.getuser(), "/RL", "HIGHEST", "/IT", "/F"], capture_output=True,
+                   creationflags=CREATE_NO_WINDOW)
+
+
+def tray_task_installed():
+    return subprocess.run(["schtasks", "/Query", "/TN", TRAY_TASK], capture_output=True,
+                          creationflags=CREATE_NO_WINDOW).returncode == 0
 
 
 def install_task(exe):
@@ -180,6 +194,7 @@ def task_installed():
 
 
 def remove_task():
+    subprocess.run(["schtasks", "/Delete", "/TN", TRAY_TASK, "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
     subprocess.run(["schtasks", "/End", "/TN", TASK], capture_output=True, creationflags=CREATE_NO_WINDOW)
     subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
 
@@ -188,6 +203,7 @@ def service_loop():
     """Каждые 10 с проверяет сеть, каждые 2 мин переразрешает домены."""
     logging.basicConfig(filename=C.LOG, level=logging.INFO, format="%(asctime)s %(message)s")
     last_resolve, last_mtime, driver = 0, None, None
+    traffic = Traffic()
     while True:
         try:
             cfg = C.load_cfg()
@@ -201,9 +217,41 @@ def service_loop():
             if resolve:
                 last_resolve, last_mtime = now, mtime
             driver = _driver_step(cfg, driver)
+            traffic.sample()
         except Exception as e:  # noqa: BLE001 — служба не должна падать
             log.warning("ошибка: %s", e)
         time.sleep(10)
+
+
+class Traffic:
+    """Скорость через туннель и напрямую за последний час (точка раз в 10 с) -> %ProgramData%\\HappSplit\\traffic.json."""
+    KEEP = 3600
+
+    def __init__(self):
+        self.prev = None
+        self.points = []
+
+    def sample(self):
+        st = C.load_json(C.STATUS, {})
+        names = [n for n in (st.get("tun"), (st.get("phys") or {}).get("alias")) if n]
+        if not names:
+            return
+        rows = ps_json("Get-NetAdapterStatistics -Name " + ",".join(P.ps_quote(n) for n in names) +
+                       " -ErrorAction SilentlyContinue | Select-Object Name, ReceivedBytes, SentBytes | "
+                       "ConvertTo-Json -Compress")
+        by = {r["Name"]: int(r["ReceivedBytes"]) + int(r["SentBytes"]) for r in rows}
+        now = time.time()
+        cur = (now, by.get(st.get("tun")), by.get((st.get("phys") or {}).get("alias")))
+        if self.prev:
+            dt = max(1.0, now - self.prev[0])
+            vpn = (cur[1] - self.prev[1]) / dt if None not in (cur[1], self.prev[1]) else 0
+            wan = (cur[2] - self.prev[2]) / dt if None not in (cur[2], self.prev[2]) else 0
+            vpn = max(0.0, vpn)
+            direct = max(0.0, wan - vpn * 1.05)  # через Wi-Fi идёт и сам туннель
+            self.points.append((round(now, 1), round(vpn), round(direct)))
+            self.points = [p for p in self.points if now - p[0] <= self.KEEP]
+            C.save_json(C.TRAFFIC, self.points)
+        self.prev = cur
 
 
 def _driver_step(cfg, driver):

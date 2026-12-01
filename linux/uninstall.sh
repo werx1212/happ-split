@@ -16,6 +16,7 @@ for f in /home/*/.local/share/applications/*.desktop /root/.local/share/applicat
     else sed -i -e '/^X-Happsplit=/d' -e '/^Exec=/d' -e 's/^X-Happsplit-Exec=/Exec=/' "$f"; fi
     echo "Ярлык восстановлен: $f"
 done
+rm -f /usr/share/icons/hicolor/*/apps/happsplit.png
 rm -rf /usr/local/lib/happsplit /etc/happsplit /var/lib/happsplit
 rm -f /usr/share/applications/happsplit.desktop /usr/share/polkit-1/actions/org.happsplit.helper.policy \
       /etc/systemd/system/happsplit.{service,timer} /etc/systemd/system/happsplit-boot.service \

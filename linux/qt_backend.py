@@ -1,6 +1,9 @@
 """Связка нового окна (ui/happsplit_ui) с Linux-частью Happ Split."""
+import json
 import os
+import re
 import shutil
+import signal
 
 import gi
 gi.require_version("Gio", "2.0")
@@ -33,6 +36,7 @@ class LinuxBackend(Backend):
     can_dns_vpn = True
     can_profiles = True
     can_processes = True
+    can_remember_password = True
     exe_filter = "Все файлы (*)"
 
     def __init__(self):
@@ -49,7 +53,7 @@ class LinuxBackend(Backend):
         return helper.clean_host(value)
 
     def apply(self, cfg):
-        return common.apply_cfg(cfg)
+        return common.apply_cfg(cfg, remember=self.remember_password)
 
     # --- состояние ---
     def status(self):
@@ -110,7 +114,8 @@ class LinuxBackend(Backend):
         return _qicon(hit[1]) if hit else None
 
     def describe_key(self, key):
-        return "ярлык " + key[len("desktop:"):] if key.startswith("desktop:") else key
+        from happsplit_ui.i18n import t
+        return t("ярлык ") + key[len("desktop:"):] if key.startswith("desktop:") else key
 
     def file_to_key(self, path):
         if path.startswith(os.path.expanduser("~")) or path.lower().endswith(".appimage"):
@@ -121,6 +126,84 @@ class LinuxBackend(Backend):
 
     def processes(self):
         return common.processes()
+
+    def drop_to_app(self, path):
+        if path.endswith(".desktop"):
+            did = os.path.basename(path)
+            name = did[:-8]
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if line.startswith("Name="):
+                            name = line[5:].strip()
+                            break
+            except OSError:
+                pass
+            if common._find_desktop(did):
+                return name, "desktop:" + did
+            raise ValueError("Этот ярлык не из меню приложений. Добавьте программу через «Из установленных…».")
+        return os.path.basename(path), self.file_to_key(path)
+
+    def activity(self, cfg):
+        """Какие программы из списка запущены и сколько у них TCP-соединений.
+
+        launch помечает запущенные через него процессы переменной HAPPSPLIT_APP=<ключ>."""
+        keys = {a["path"] for a in cfg.get("apps", [])}
+        est = set()
+        for fn in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(fn) as f:
+                    next(f)
+                    for line in f:
+                        parts = line.split()
+                        if parts[3] == "01":  # ESTABLISHED
+                            est.add(parts[9])
+            except (OSError, StopIteration, IndexError):
+                pass
+        out = {k: {"running": False, "conns": 0} for k in keys}
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    m = re.search(rb"(?:^|\0)HAPPSPLIT_APP=([^\0]*)", f.read())
+            except OSError:
+                continue
+            if not m:
+                continue
+            key = m.group(1).decode(errors="replace")
+            if key not in out:
+                continue
+            out[key]["running"] = True
+            try:
+                for fd in os.listdir(f"/proc/{pid}/fd"):
+                    try:
+                        link = os.readlink(f"/proc/{pid}/fd/{fd}")
+                    except OSError:
+                        continue
+                    if link.startswith("socket:[") and link[8:-1] in est:
+                        out[key]["conns"] += 1
+            except OSError:
+                pass
+        return out
+
+    def traffic(self):
+        try:
+            with open(helper.RUN + "/traffic.json") as f:
+                return [tuple(x) for x in json.load(f)]
+        except (OSError, ValueError):
+            return []
+
+    def require_vpn_running(self, cfg):
+        return common.require_vpn_running(cfg)
+
+    def close_processes(self, running):
+        for _name, pids in running.values():
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
 
     # профили — общие с треем
     def list_profiles(self):

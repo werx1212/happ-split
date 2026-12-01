@@ -1,6 +1,7 @@
 """Happ Split для Windows — точка входа.
 
   HappSplit.exe              окно настройки
+  HappSplit.exe --tray       значок в трее (запускается при входе в систему)
   HappSplit.exe --service    фоновая служба (запускается задачей планировщика от SYSTEM)
   HappSplit.exe --apply      применить сохранённый конфиг один раз
   HappSplit.exe --off        снять все правила
@@ -23,6 +24,10 @@ def main():
         print(S.sync(C.load_cfg()))
     elif arg == "--off":
         S.off()
+    elif arg == "--tray":
+        from happsplit_ui import tray
+        from happsplit_win.qt_backend import WindowsBackend
+        sys.exit(tray.run(WindowsBackend()))
     elif arg == "--uninstall":
         S.remove_task()
         S.off()
@@ -36,7 +41,7 @@ def main():
             from happsplit_win import gui
             gui.main()
         else:
-            sys.exit(window.run(WindowsBackend()))
+            sys.exit(window.run_with_tray(WindowsBackend()))
 
 
 if __name__ == "__main__":
