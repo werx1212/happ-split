@@ -81,6 +81,14 @@ def stylesheet(c):
     QPushButton[segpos="last"] {{ border-top-right-radius: 8px; border-bottom-right-radius: 8px; }}
     QComboBox, QLineEdit {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 8px;
                             padding: 5px 8px; }}
+    QComboBox {{ padding-right: 26px; }}
+    QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 24px;
+                            border: none; background: transparent; }}
+    QComboBox::down-arrow {{ image: url("{c['_chevron']}"); width: 12px; height: 12px; }}
+    QComboBox::down-arrow:disabled {{ image: url("{c['_chevron_off']}"); }}
+    QPushButton::menu-indicator {{ image: url("{c['_chevron_on_accent']}"); subcontrol-position: right center;
+                                   subcontrol-origin: padding; right: 8px; width: 12px; height: 12px; }}
+    QPushButton[kind="primary"] {{ padding-right: 28px; }}
     QComboBox:focus, QLineEdit:focus {{ border-color: {c['accent']}; }}
     QComboBox QAbstractItemView {{ background: {c['surface']}; border: 1px solid {c['border']};
                                    selection-background-color: {c['accent_soft']}; selection-color: {c['text']}; }}
@@ -104,8 +112,34 @@ def stylesheet(c):
     """
 
 
+def chevron(color, out):
+    """Аккуратная стрелка вниз (PNG), цвет под тему."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QPainter, QPainterPath, QPen, QPixmap
+    pm = QPixmap(48, 48)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QPen(QColor(color), 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    line = QPainterPath(QPointF(12, 18))
+    line.lineTo(24, 30)
+    line.lineTo(36, 18)
+    p.drawPath(line)
+    p.end()
+    pm.save(out, "PNG")
+    return out.replace("\\", "/")
+
+
 def apply(app, mode):
-    c = colors(mode)
+    import os
+    import tempfile
+    c = dict(colors(mode))
+    d = os.path.join(tempfile.gettempdir(), f"happsplit-ui-{os.getuid() if hasattr(os, 'getuid') else 'u'}")
+    os.makedirs(d, exist_ok=True)
+    tag = "dark" if c is DARK or c["bg"] == DARK["bg"] else "light"
+    c["_chevron"] = chevron(c["muted"], os.path.join(d, f"chev-{tag}.png"))
+    c["_chevron_off"] = chevron(c["border"], os.path.join(d, f"chev-off-{tag}.png"))
+    c["_chevron_on_accent"] = chevron(c["accent_text"], os.path.join(d, f"chev-acc-{tag}.png"))
     pal = QPalette()
     pal.setColor(QPalette.Window, QColor(c["bg"]))
     pal.setColor(QPalette.Base, QColor(c["surface"]))

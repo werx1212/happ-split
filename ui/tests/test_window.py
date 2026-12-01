@@ -58,7 +58,7 @@ class Fake(Backend):
 class WindowTest(unittest.TestCase):
     def setUp(self):
         self.be = Fake()
-        window.Prefs.get = lambda self, k, d=None: {"onboarded": True}.get(k, d)
+        window.Prefs.get = lambda self, k, d=None: {"onboarded": True, "lang": "ru"}.get(k, d)
         window.Prefs.set = lambda self, k, v: None
         window.i18n.set_lang("ru")
         self.w = window.MainWindow(self.be)
