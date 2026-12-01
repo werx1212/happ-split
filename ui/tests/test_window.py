@@ -138,6 +138,18 @@ class WindowTest(unittest.TestCase):
         w.chart.set_points([(0, 100, 50), (60, 2000, 10)])
         w.chart.grab()
 
+    def test_switch_stays_in_place(self):
+        """Анимация переключателя не должна двигать сам виджет (свойство pos у QWidget)."""
+        import time
+        from PySide6.QtCore import QCoreApplication
+        sw = self.w.enabled
+        before = sw.pos()
+        sw.toggle()
+        end = time.time() + 0.5
+        while time.time() < end:
+            QCoreApplication.processEvents()
+        self.assertEqual(sw.pos(), before)
+
     def test_tray(self):
         from happsplit_ui import tray
         tr = tray.Tray(self.be)

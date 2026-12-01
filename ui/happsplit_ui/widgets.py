@@ -44,7 +44,7 @@ class Switch(QAbstractButton):
     def __init__(self, checked=False, parent=None):
         super().__init__(parent)
         self._pos = 1.0 if checked else 0.0
-        self._anim = QPropertyAnimation(self, b"pos", self)
+        self._anim = QPropertyAnimation(self, b"knob", self)  # не "pos": это свойство QWidget (положение)
         self._anim.setDuration(120)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self.setCheckable(True)
@@ -76,7 +76,7 @@ class Switch(QAbstractButton):
         self._pos = v
         self.update()
 
-    pos = Property(float, get_pos, set_pos)
+    knob = Property(float, get_pos, set_pos)
 
     def paintEvent(self, _e):
         p = QPainter(self)
