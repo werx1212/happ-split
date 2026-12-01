@@ -39,8 +39,7 @@ object Subscription {
         val c = URL(url.trim()).openConnection() as HttpURLConnection
         c.connectTimeout = 15000
         c.readTimeout = 20000
-        // панели подписок отдают список ссылок для клиентов семейства v2rayN
-        c.setRequestProperty("User-Agent", "v2rayN/7.0 SplitVPN/1.0")
+        c.setRequestProperty("User-Agent", "SplitVPN/${app.splitvpn.BuildConfig.VERSION_NAME} (sing-box)")
         c.setRequestProperty("Accept", "*/*")
         val code = c.responseCode
         if (code !in 200..299) throw IllegalStateException("Сервер подписки ответил ошибкой $code")
@@ -59,7 +58,24 @@ object Subscription {
                 "expire" -> expire = v.toLongOrNull()?.takeIf { it > 0 }
             }
         }
-        return SubInfo(title, used, total, expire, parseBody(body))
+        val servers = parseBody(body)
+        if (isPlaceholder(servers)) {
+            throw IllegalStateException(
+                "Провайдер не отдаёт серверы приложению Split VPN (вместо них пришла заглушка «" +
+                    servers.firstOrNull()?.name + "»). Попросите у провайдера ссылку для других клиентов " +
+                    "(sing-box, v2rayNG и т.п.) или разрешить Split VPN.",
+            )
+        }
+        return SubInfo(title, used, total, expire, servers)
+    }
+
+    /** Заглушка вместо серверов: «App not supported», «обновите приложение», адрес 0.0.0.0 и т.п. */
+    fun isPlaceholder(servers: List<Server>): Boolean {
+        if (servers.isEmpty()) return true
+        val bad = Regex("not supported|unsupported|не поддерж|обновите|update (the )?app", RegexOption.IGNORE_CASE)
+        return servers.all { s ->
+            bad.containsMatchIn(s.name) || s.host in setOf("0.0.0.0", "127.0.0.1", "localhost") || s.port == 1
+        }
     }
 
     fun parseBody(body: String): List<Server> {
