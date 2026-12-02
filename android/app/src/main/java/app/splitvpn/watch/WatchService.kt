@@ -21,6 +21,7 @@ import app.splitvpn.R
 import app.splitvpn.data.Store
 import app.splitvpn.ui.MainActivity
 import app.splitvpn.ui.t
+import kotlinx.coroutines.launch
 
 /** Следит, включён ли VPN (Happ), и присылает уведомление, если он отключился. */
 class WatchService : Service() {
@@ -78,6 +79,15 @@ class WatchService : Service() {
         this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    private fun checkProfileLater() {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(5000)
+            val ok = app.splitvpn.ui.Actions.bypassWorks()
+            Store.update { it.copy(lastCheckOk = ok) }
+            if (ok == false) notifyProfileOff(this@WatchService)
+        }
+    }
+
     private fun check() {
         val up = vpnActive(this)
         val nm = getSystemService(NotificationManager::class.java)
@@ -95,9 +105,27 @@ class WatchService : Service() {
             nm.notify(2, n)
         } else if (up) {
             nm.cancel(2)
+            if (wasUp == false && Store.current.autoCheck && Store.current.lastSent > 0) checkProfileLater()
         }
         wasUp = up
     }
+}
+
+/** Уведомление: профиль Happ Split в Happ не действует; нажатие отправляет его снова. */
+fun notifyProfileOff(ctx: Context) {
+    val nm = ctx.getSystemService(NotificationManager::class.java)
+    nm.createNotificationChannel(NotificationChannel("profile", t("Профиль Happ", "Happ profile"), NotificationManager.IMPORTANCE_DEFAULT))
+    val send = PendingIntent.getActivity(
+        ctx, 3, Intent(ctx, MainActivity::class.java).setAction(MainActivity.ACTION_RESEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val n = NotificationCompat.Builder(ctx, "profile")
+        .setSmallIcon(R.drawable.ic_stat)
+        .setContentTitle(t("Сайты напрямую не работают", "Direct sites are off"))
+        .setContentText(t("Профиль Happ Split в Happ выключен или затёрт. Нажмите, чтобы отправить снова.",
+            "The Happ Split profile is not active in Happ. Tap to send it again."))
+        .setAutoCancel(true).setContentIntent(send).build()
+    nm.notify(3, n)
 }
 
 class BootReceiver : BroadcastReceiver() {

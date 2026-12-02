@@ -95,9 +95,19 @@ import app.splitvpn.watch.WatchService
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val ACTION_RESEND = "app.splitvpn.RESEND"
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_RESEND) sendRouting(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.action == ACTION_RESEND) sendRouting(this)
         if (Store.current.watchVpn) runCatching { WatchService.start(this) }
         setContent {
             val s by Store.state.collectAsState()
@@ -211,7 +221,14 @@ private fun HomeScreen(go: (Tab) -> Unit) {
             checking = false
         }
     }
-    LaunchedEffect(up) { check() }
+    LaunchedEffect(up) {
+        check()
+        if (up && s.autoCheck && s.lastSent > 0) {
+            val ok = Actions.bypassWorks()
+            Store.update { it.copy(lastCheckOk = ok) }
+            if (ok == false && s.autoResend) sendRouting(ctx)
+        }
+    }
 
     val color by animateColorAsState(if (up) Ok else Bad, label = "c")
     ScreenColumn("Happ Split") {
@@ -238,6 +255,15 @@ private fun HomeScreen(go: (Tab) -> Unit) {
                     "Happ is not installed. Happ Split configures Happ."), Modifier.padding(14.dp))
             }
         }
+        if (s.lastCheckOk == false && up) {
+            Card(colors = CardDefaults.cardColors(containerColor = Bad.copy(alpha = 0.15f))) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(t("Сайты напрямую сейчас не работают: профиль в Happ выключен или затёрт провайдером.",
+                        "Direct sites are not active: the profile in Happ is off or was replaced."), Modifier.weight(1f), fontSize = 13.sp)
+                    TextButton(onClick = { sendRouting(ctx) }) { Text(t("Отправить", "Send")) }
+                }
+            }
+        }
         val (sites, ips) = HappRouting.rules(s)
         Section(
             t("Сайты напрямую", "Direct sites"),
@@ -260,7 +286,7 @@ private fun HomeScreen(go: (Tab) -> Unit) {
     }
 }
 
-private fun sendRouting(ctx: android.content.Context) {
+internal fun sendRouting(ctx: android.content.Context) {
     val err = Actions.sendToHapp(ctx, Store.current)
     if (err == null) Store.update { it.copy(lastSent = System.currentTimeMillis()) }
     else android.widget.Toast.makeText(ctx, err, android.widget.Toast.LENGTH_LONG).show()
@@ -286,7 +312,12 @@ private fun SitesScreen() {
     ScreenColumn(t("Сайты напрямую", "Direct sites")) {
         Muted(t("Эти сайты Happ будет открывать напрямую, мимо VPN. Нажмите «Отправить в Happ» — Happ добавит и включит профиль маршрутизации «${s.profileName}».",
             "Happ will open these sites directly. Tap “Send to Happ” — Happ adds and enables the routing profile."))
-        Button(onClick = { sendRouting(ctx) }, Modifier.fillMaxWidth()) { Text(t("Отправить в Happ", "Send to Happ")) }
+        var showQr by remember { mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { sendRouting(ctx) }, Modifier.weight(1f)) { Text(t("Отправить в Happ", "Send to Happ")) }
+            OutlinedButton(onClick = { showQr = true }) { Text("QR") }
+        }
+        if (showQr) QrDialog { showQr = false }
         BypassCheck()
         Section(t("Готовые наборы", "Presets")) {
             Presets.all.forEach { p ->
@@ -336,6 +367,38 @@ private fun SitesScreen() {
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HappRouting.OFF))) }
         }) { Text(t("Выключить маршрутизацию в Happ", "Turn off routing in Happ")) }
     }
+}
+
+/** QR-код профиля: отсканировать в Happ на другом телефоне (или камерой — откроется Happ). */
+@Composable
+private fun QrDialog(close: () -> Unit) {
+    val ctx = LocalContext.current
+    val s by Store.state.collectAsState()
+    val link = remember(s) { HappRouting.deepLink(s) }
+    val bmp = remember(link) { runCatching { Actions.qr(link).asImageBitmap() }.getOrNull() }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = close,
+        title = { Text(t("Профиль «${s.profileName}»", "Profile “${s.profileName}”")) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (bmp != null) {
+                    Image(bmp, null, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color.White).padding(8.dp))
+                } else {
+                    Text(t("Слишком много адресов для QR-кода — используйте «Копировать ссылку».", "Too long for a QR code."), color = Bad)
+                }
+                Muted(t("Отсканируйте камерой другого телефона или в Happ — профиль добавится и включится.",
+                    "Scan with another phone's camera or in Happ."), 12)
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text(t("Готово", "Done")) } },
+        dismissButton = {
+            TextButton(onClick = {
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("happ", link))
+                android.widget.Toast.makeText(ctx, t("Ссылка скопирована", "Link copied"), android.widget.Toast.LENGTH_SHORT).show()
+            }) { Text(t("Копировать ссылку", "Copy link")) }
+        },
+    )
 }
 
 /** Проверка: действует ли профиль в Happ (сайт из списка «напрямую» видит другой IP, чем остальные). */
@@ -599,6 +662,21 @@ private fun SettingsScreen() {
         Section("Kill switch", t("Чтобы приложения вообще не выходили в интернет мимо VPN: в настройках Android откройте «VPN» → ⚙ у Happ → включите «Постоянный VPN» и «Блокировать соединения без VPN».",
             "In Android VPN settings open Happ and enable “Always-on VPN” and “Block connections without VPN”.")) {
             Button(onClick = { ctx.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS)) }) { Text(t("Открыть настройки VPN", "Open VPN settings")) }
+        }
+        Section(t("Следить за профилем в Happ", "Watch the Happ profile"),
+            t("Провайдер может затереть профиль своим. Проверяю, работают ли сайты напрямую, при открытии приложения и после включения VPN.",
+                "Checks that direct sites still work on launch and after the VPN turns on.")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(t("Проверять", "Check"), Modifier.weight(1f))
+                Switch(s.autoCheck, { on -> Store.update { it.copy(autoCheck = on) } })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t("Отправлять заново сам", "Re-send automatically"))
+                    Muted(t("При открытии приложения, если профиль не действует (откроется Happ).", "On launch, if not active (opens Happ)."), 12)
+                }
+                Switch(s.autoResend, { on -> Store.update { it.copy(autoResend = on) } }, enabled = s.autoCheck)
+            }
         }
         Section(t("Профиль в Happ", "Happ profile"), t("Под этим именем профиль маршрутизации появится в Happ. Повторная отправка обновляет его.",
             "Routing profile name in Happ. Sending again updates it.")) {

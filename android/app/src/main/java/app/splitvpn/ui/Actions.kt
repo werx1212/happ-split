@@ -64,6 +64,25 @@ object Actions {
         c.inputStream.bufferedReader().readText().trim()
     }
 
+    /** true — профиль в Happ действует, false — нет, null — не удалось проверить (или VPN выключен). */
+    suspend fun bypassWorks(): Boolean? = runCatching {
+        val vpnIp = checkIp().first
+        val direct = probeDirectIp()
+        direct != vpnIp
+    }.getOrNull()
+
+    /** QR-код ссылки на профиль. */
+    fun qr(text: String, size: Int = 900): android.graphics.Bitmap {
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(
+            text, com.google.zxing.BarcodeFormat.QR_CODE, size, size,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 1, com.google.zxing.EncodeHintType.ERROR_CORRECTION to
+                com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.L),
+        )
+        val bmp = android.graphics.Bitmap.createBitmap(m.width, m.height, android.graphics.Bitmap.Config.RGB_565)
+        for (x in 0 until m.width) for (y in 0 until m.height) bmp.setPixel(x, y, if (m[x, y]) 0xFF000000.toInt() else -1)
+        return bmp
+    }
+
     suspend fun listApps(ctx: Context): List<AppEntry> = withContext(Dispatchers.IO) {
         val pm = ctx.packageManager
         pm.getInstalledApplications(0).filter { it.packageName != ctx.packageName }.map {

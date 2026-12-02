@@ -19,6 +19,9 @@ data class Settings(
     val lang: String = "system",
     val watchVpn: Boolean = false,            // уведомлять, если VPN упал
     val lastSent: Long = 0,
+    val autoCheck: Boolean = true,            // проверять, действует ли профиль в Happ
+    val autoResend: Boolean = false,          // если не действует — сразу отправить заново
+    val lastCheckOk: Boolean? = null,
 )
 
 object Store {
