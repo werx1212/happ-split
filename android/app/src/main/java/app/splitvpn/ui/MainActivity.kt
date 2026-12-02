@@ -405,6 +405,7 @@ private fun AppsScreen() {
                 }
             }
         }
+        item { WorkProfileGuide() }
         if (hints.any { it.pkg !in s.directApps }) item {
             Card(colors = CardDefaults.cardColors(containerColor = Warn.copy(alpha = 0.15f))) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -441,6 +442,66 @@ private fun AppsScreen() {
                 }
                 Checkbox(checked, null)
             }
+        }
+    }
+}
+
+/** Рабочий профиль: Госуслуги и банки там не видят VPN из основного профиля. */
+@Composable
+private fun WorkProfileGuide() {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val hasWork = remember {
+        val um = ctx.getSystemService(android.os.UserManager::class.java)
+        um.userProfiles.size > 1
+    }
+    fun installed(pkg: String) = runCatching { ctx.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+    val shelter = remember { listOf("net.typeblog.shelter", "com.oasisfeng.island", "com.oasisfeng.island.fdroid").firstOrNull { installed(it) } }
+
+    fun store(pkg: String) {
+        val market = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$pkg"))
+        val web = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+            if (pkg == "net.typeblog.shelter") "https://f-droid.org/packages/net.typeblog.shelter/"
+            else "https://play.google.com/store/apps/details?id=$pkg"))
+        runCatching { ctx.startActivity(market) }.onFailure { runCatching { ctx.startActivity(web) } }
+    }
+
+    Section(
+        t("Госуслуги и банки видят VPN?", "Banking apps detect the VPN?"),
+        if (hasWork) t("Рабочий профиль уже есть ✓ Установите туда Госуслуги и банки — там VPN не будет.",
+            "A work profile exists ✓ Install banking apps there — no VPN inside.")
+        else t("Лучшее решение — рабочий профиль: VPN включается отдельно для каждого профиля, и приложения там его не видят. Root не нужен.",
+            "Best fix: a work profile — the VPN is per profile, apps there don't see it."),
+    ) {
+        TextButton(onClick = { open = !open }) {
+            Text(if (open) t("Скрыть инструкцию", "Hide steps") else t("Как настроить (5 минут)", "How to set up (5 min)"))
+        }
+        if (open) {
+            val steps = listOf(
+                t("Установите Shelter (бесплатно, открытый код) или Island — они создают рабочий профиль.",
+                    "Install Shelter (free, open source) or Island — they create a work profile."),
+                t("Откройте его и пройдите настройку: Android спросит разрешение создать рабочий профиль. Иконки рабочих приложений будут с портфелем 💼.",
+                    "Open it and finish setup; Android asks to create a work profile. Work apps get a 💼 badge."),
+                t("В Shelter: вкладка «Основной» → Госуслуги → «Клонировать в рабочий профиль». Так же для банков. Или установите их заново из Google Play во вкладке «Работа».",
+                    "In Shelter: Main tab → Gosuslugi → “Clone to work profile”. Same for banks."),
+                t("Открывайте Госуслуги и банки с портфелем 💼. Happ в рабочий профиль не ставьте — там должно быть без VPN.",
+                    "Use the 💼 copies. Don't install Happ in the work profile."),
+                t("Старые копии в основном профиле можно удалить, чтобы не путаться.",
+                    "You can remove the old copies from the main profile."),
+            )
+            steps.forEachIndexed { i, st -> Text("${i + 1}. $st", fontSize = 13.sp) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (shelter != null) {
+                    Button(onClick = { ctx.packageManager.getLaunchIntentForPackage(shelter)?.let { ctx.startActivity(it) } }) {
+                        Text(t("Открыть Shelter", "Open Shelter"))
+                    }
+                } else {
+                    Button(onClick = { store("net.typeblog.shelter") }) { Text(t("Скачать Shelter", "Get Shelter")) }
+                    OutlinedButton(onClick = { store("com.oasisfeng.island") }) { Text("Island") }
+                }
+            }
+            Muted(t("Если в телефоне есть «Второе пространство» или «Двойные приложения» — они тоже подходят.",
+                "Built-in “Second space” / “Dual apps” also work."), 12)
         }
     }
 }
