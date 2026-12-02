@@ -287,6 +287,7 @@ private fun SitesScreen() {
         Muted(t("Эти сайты Happ будет открывать напрямую, мимо VPN. Нажмите «Отправить в Happ» — Happ добавит и включит профиль маршрутизации «${s.profileName}».",
             "Happ will open these sites directly. Tap “Send to Happ” — Happ adds and enables the routing profile."))
         Button(onClick = { sendRouting(ctx) }, Modifier.fillMaxWidth()) { Text(t("Отправить в Happ", "Send to Happ")) }
+        BypassCheck()
         Section(t("Готовые наборы", "Presets")) {
             Presets.all.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -334,6 +335,32 @@ private fun SitesScreen() {
         TextButton(onClick = {
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HappRouting.OFF))) }
         }) { Text(t("Выключить маршрутизацию в Happ", "Turn off routing in Happ")) }
+    }
+}
+
+/** Проверка: действует ли профиль в Happ (сайт из списка «напрямую» видит другой IP, чем остальные). */
+@Composable
+private fun BypassCheck() {
+    val scope = rememberCoroutineScope()
+    var result by remember { mutableStateOf<Pair<Boolean?, String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Section(t("Проверить обход", "Check bypass"),
+        t("Сравню IP через VPN и через сайт из списка «напрямую». Если они разные — профиль в Happ работает.",
+            "Compares the VPN IP with the IP seen by a direct-listed site.")) {
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                result = runCatching {
+                    val (vpnIp, vpnCc) = Actions.checkIp()
+                    val direct = Actions.probeDirectIp()
+                    if (direct == vpnIp) false to t("Не работает: сайты из списка тоже идут через VPN ($vpnIp, ${flag(vpnCc)}). Нажмите «Отправить в Happ» и проверьте, что в Happ включён профиль «${Store.current.profileName}».",
+                        "Not working: direct sites also go via VPN.")
+                    else true to t("Работает: через VPN — ${flag(vpnCc)} $vpnIp, напрямую — $direct.", "Works: VPN $vpnIp, direct $direct.")
+                }.getOrElse { null to t("Не удалось проверить: ", "Check failed: ") + it.message }
+                busy = false
+            }
+        }) { Text(if (busy) t("Проверяю…", "Checking…") else t("Проверить", "Check")) }
+        result?.let { (ok, text) -> Text(text, color = when (ok) { true -> Ok; false -> Bad; null -> Warn }, fontSize = 13.sp) }
     }
 }
 

@@ -55,6 +55,15 @@ object Actions {
         (kv["ip"] ?: "?") to kv["loc"]
     }
 
+    /** IP, который видит проверочный сайт из «сайтов напрямую». */
+    suspend fun probeDirectIp(): String = withContext(Dispatchers.IO) {
+        val c = URL(HappRouting.PROBE_URL).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = 8000
+        c.setRequestProperty("User-Agent", "curl/8")
+        c.inputStream.bufferedReader().readText().trim()
+    }
+
     suspend fun listApps(ctx: Context): List<AppEntry> = withContext(Dispatchers.IO) {
         val pm = ctx.packageManager
         pm.getInstalledApplications(0).filter { it.packageName != ctx.packageName }.map {

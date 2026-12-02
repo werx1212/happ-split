@@ -8,9 +8,11 @@ object Presets {
         Preset(
             "banks", "Банки и госуслуги напрямую",
             "Многие российские банки и госсайты не открываются или блокируют вход через VPN.",
-            listOf("*.gosuslugi.ru", "*.nalog.gov.ru", "*.mos.ru", "*.sberbank.ru", "*.sber.ru", "*.tbank.ru",
+            listOf("*.gosuslugi.ru", "*.gu-st.ru", "*.gov.ru", "*.nalog.gov.ru", "*.nalog.ru", "*.mos.ru", "*.pfr.gov.ru",
+                "*.sfr.gov.ru", "*.fss.ru", "*.emias.info", "*.mvd.ru", "*.gibdd.ru", "*.rzd.ru", "*.pochta.ru", "*.sberbank.ru", "*.sber.ru", "*.tbank.ru",
                 "*.tinkoff.ru", "*.vtb.ru", "*.alfabank.ru", "*.raiffeisen.ru", "*.gazprombank.ru",
-                "*.pochtabank.ru", "*.sovcombank.ru", "*.nspk.ru", "*.cbr.ru"),
+                "*.pochtabank.ru", "*.sovcombank.ru", "*.nspk.ru", "*.cbr.ru", "*.mironline.ru", "*.ozon.bank", "*.sbp.nspk.ru",
+                "*.sberbank.com", "*.online.sberbank.ru", "*.tinkoff.ru", "*.tcsbank.ru", "*.vtb.com", "*.alfa-bank.ru"),
         ),
         Preset(
             "ru_services", "Российские сервисы напрямую",

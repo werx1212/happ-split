@@ -24,6 +24,7 @@ object HappRouting {
             sites += listOf("geosite:category-ru")
             ips += listOf("geoip:ru")
         }
+        sites += PROBE_RULE
         ips += listOf("geoip:private")
         return sites to ips
     }
@@ -39,8 +40,7 @@ object HappRouting {
             put("DomesticDNSType", "DoU")
             put("DomesticDNSDomain", "")
             put("DomesticDNSIP", "77.88.8.8")
-            put("Geoipurl", "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat")
-            put("Geositeurl", "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat")
+            // geoip/geosite не задаём — Happ возьмёт свои (иначе профиль может не включиться, пока файлы не скачаются)
             put("LastUpdated", (System.currentTimeMillis() / 1000).toString())
             putJsonObject("DnsHosts") {}
             putJsonArray("DirectSites") { sites.forEach { add(JsonPrimitive(it)) } }
@@ -58,4 +58,11 @@ object HappRouting {
         "happ://routing/onadd/" + Base64.encodeToString(profileJson(s).toByteArray(), Base64.NO_WRAP)
 
     const val OFF = "happ://routing/off"
+
+    /**
+     * Проверочный адрес: всегда идёт напрямую по нашему профилю. Если через него виден российский IP,
+     * а через Cloudflare — IP VPN, значит профиль в Happ действует.
+     */
+    const val PROBE_URL = "https://ifconfig.me/ip"
+    const val PROBE_RULE = "full:ifconfig.me"
 }
