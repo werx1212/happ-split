@@ -8,6 +8,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+/** Список сайтов по ссылке (по строке на домен). kind: direct / proxy / block. */
+@Serializable
+data class RemoteList(
+    val url: String,
+    val kind: String = "direct",
+    val domains: List<String> = emptyList(),
+    val updated: Long = 0,
+    val error: String? = null,
+)
+
 @Serializable
 data class Settings(
     val directHosts: List<String> = emptyList(),
@@ -22,6 +32,12 @@ data class Settings(
     val autoCheck: Boolean = true,            // проверять, действует ли профиль в Happ
     val autoResend: Boolean = false,          // если не действует — сразу отправить заново
     val lastCheckOk: Boolean? = null,
+    val blockAds: Boolean = false,
+    val lists: List<RemoteList> = emptyList(),
+    val checkSites: List<String> = listOf(
+        "gosuslugi.ru", "sberbank.ru", "ya.ru", "vk.com", "ozon.ru", "youtube.com", "instagram.com",
+        "x.com", "chatgpt.com", "claude.ai", "discord.com", "telegram.org",
+    ),
 )
 
 object Store {

@@ -24,9 +24,26 @@ object HappRouting {
             sites += listOf("geosite:category-ru")
             ips += listOf("geoip:ru")
         }
+        sites += s.lists.filter { it.kind == "direct" }.flatMap { it.domains }.map { toRule(it) }
         sites += PROBE_RULE
         ips += listOf("geoip:private")
-        return sites to ips
+        return sites.distinct() to ips.distinct()
+    }
+
+    fun proxySites(s: Settings) = s.lists.filter { it.kind == "proxy" }.flatMap { it.domains }.map { toRule(it) }.distinct()
+
+    fun blockSites(s: Settings) = (s.lists.filter { it.kind == "block" }.flatMap { it.domains }.map { toRule(it) } +
+        if (s.blockAds) listOf("geosite:category-ads-all") else emptyList()).distinct()
+
+    /** Строка из списка -> правило Xray: уже готовые domain:/full:/geosite:/regexp: оставляем как есть. */
+    fun toRule(line: String): String {
+        val v = line.trim()
+        return when {
+            Regex("^(domain|full|geosite|regexp|keyword):").containsMatchIn(v) -> v
+            v.startsWith("*.") -> "domain:" + v.removePrefix("*.")
+            v.startsWith(".") -> "domain:" + v.removePrefix(".")
+            else -> "domain:$v"
+        }
     }
 
     fun profileJson(s: Settings): String {
@@ -45,9 +62,9 @@ object HappRouting {
             putJsonObject("DnsHosts") {}
             putJsonArray("DirectSites") { sites.forEach { add(JsonPrimitive(it)) } }
             putJsonArray("DirectIp") { ips.forEach { add(JsonPrimitive(it)) } }
-            putJsonArray("ProxySites") {}
+            putJsonArray("ProxySites") { proxySites(s).forEach { add(JsonPrimitive(it)) } }
             putJsonArray("ProxyIp") {}
-            putJsonArray("BlockSites") {}
+            putJsonArray("BlockSites") { blockSites(s).forEach { add(JsonPrimitive(it)) } }
             putJsonArray("BlockIp") {}
             put("DomainStrategy", "IPIfNonMatch")
             put("FakeDNS", "false")

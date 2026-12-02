@@ -83,6 +83,66 @@ object Actions {
         return bmp
     }
 
+    data class SiteCheck(val host: String, val ok: Boolean, val ms: Long, val direct: Boolean, val note: String)
+
+    /** Открывается ли сайт сейчас и каким маршрутом пойдёт (по нашему профилю). */
+    suspend fun checkSite(host: String, s: app.splitvpn.data.Settings): SiteCheck = withContext(Dispatchers.IO) {
+        val rules = HappRouting.rules(s).first
+        val direct = rules.any { r ->
+            when {
+                r.startsWith("full:") -> host == r.removePrefix("full:")
+                r.startsWith("domain:") -> host == r.removePrefix("domain:") || host.endsWith("." + r.removePrefix("domain:"))
+                else -> false
+            }
+        }
+        val t0 = System.nanoTime()
+        val res = runCatching {
+            val c = URL("https://$host/").openConnection() as HttpURLConnection
+            c.connectTimeout = 7000
+            c.readTimeout = 7000
+            c.instanceFollowRedirects = false
+            c.requestMethod = "HEAD"
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) HappSplit")
+            val code = c.responseCode
+            c.disconnect()
+            code
+        }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        res.fold(
+            { code -> SiteCheck(host, code in 100..499, ms, direct, if (code >= 400) "HTTP $code" else "") },
+            { e -> SiteCheck(host, false, ms, direct, e.javaClass.simpleName.removeSuffix("Exception")) },
+        )
+    }
+
+    /** Скачать список сайтов по ссылке: домен на строку, # — комментарий. */
+    suspend fun fetchList(url: String): List<String> = withContext(Dispatchers.IO) {
+        val c = URL(url.trim()).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 30000
+        c.setRequestProperty("User-Agent", "HappSplit")
+        c.inputStream.bufferedReader().readLines().asSequence()
+            .map { it.substringBefore("#").trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("!") && !it.startsWith("[") }
+            .map { it.removePrefix("||").removeSuffix("^").removePrefix("0.0.0.0 ").removePrefix("127.0.0.1 ").trim() }
+            .filter { Regex("^(domain:|full:|geosite:|\\*\\.|\\.)?[a-z0-9][a-z0-9.-]*[a-z0-9]$", RegexOption.IGNORE_CASE).matches(it) || it.startsWith("geosite:") }
+            .map { it.lowercase() }.distinct().take(20000).toList()
+    }
+
+    /** Обновить все подписанные списки (если старше суток или force). */
+    suspend fun refreshLists(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        for (l in app.splitvpn.data.Store.current.lists) {
+            if (!force && now - l.updated < 86400_000L) continue
+            val res = runCatching { fetchList(l.url) }
+            app.splitvpn.data.Store.update { st ->
+                st.copy(lists = st.lists.map {
+                    if (it.url != l.url) it
+                    else res.fold({ d -> it.copy(domains = d, updated = now, error = null) }, { e -> it.copy(error = e.message ?: "ошибка") })
+                })
+            }
+        }
+    }
+
     suspend fun listApps(ctx: Context): List<AppEntry> = withContext(Dispatchers.IO) {
         val pm = ctx.packageManager
         pm.getInstalledApplications(0).filter { it.packageName != ctx.packageName }.map {

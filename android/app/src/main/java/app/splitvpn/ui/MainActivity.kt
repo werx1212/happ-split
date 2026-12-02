@@ -92,6 +92,7 @@ import app.splitvpn.data.HappRouting
 import app.splitvpn.data.Presets
 import app.splitvpn.data.Store
 import app.splitvpn.watch.WatchService
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -221,6 +222,7 @@ private fun HomeScreen(go: (Tab) -> Unit) {
             checking = false
         }
     }
+    LaunchedEffect(Unit) { if (s.lists.isNotEmpty()) Actions.refreshLists() }
     LaunchedEffect(up) {
         check()
         if (up && s.autoCheck && s.lastSent > 0) {
@@ -319,6 +321,7 @@ private fun SitesScreen() {
         }
         if (showQr) QrDialog { showQr = false }
         BypassCheck()
+        SiteCheckSection()
         Section(t("Готовые наборы", "Presets")) {
             Presets.all.forEach { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -336,7 +339,16 @@ private fun SitesScreen() {
                 }
                 Switch(s.ruAll, { on -> Store.update { it.copy(ruAll = on) } })
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t("Блокировать рекламу и трекеры", "Block ads and trackers"), fontWeight = FontWeight.Medium)
+                    Muted(t("Happ будет отбрасывать запросы к рекламным сетям (geosite:category-ads-all). Если какой-то сайт сломается — выключите.",
+                        "Happ drops requests to ad networks. Turn off if a site breaks."), 12)
+                }
+                Switch(s.blockAds, { on -> Store.update { it.copy(blockAds = on) } })
+            }
         }
+        ListsSection()
         Section(t("Свои адреса", "Your addresses"), t("example.com — только этот сайт, *.example.com — со всеми поддоменами, 1.2.3.4 или 1.2.3.0/24 — IP.",
             "example.com, *.example.com with subdomains, or an IP / subnet.")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -366,6 +378,116 @@ private fun SitesScreen() {
         TextButton(onClick = {
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(HappRouting.OFF))) }
         }) { Text(t("Выключить маршрутизацию в Happ", "Turn off routing in Happ")) }
+    }
+}
+
+/** Проверка доступности сайтов: ✅/❌ и каким маршрутом пойдёт по нашему профилю. */
+@Composable
+private fun SiteCheckSection() {
+    val s by Store.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var results by remember { mutableStateOf<Map<String, Actions.SiteCheck>>(emptyMap()) }
+    var busy by remember { mutableStateOf(false) }
+    var newSite by remember { mutableStateOf("") }
+    Section(t("Проверка сайтов", "Site check"),
+        t("Открываются ли важные сайты сейчас и как они пойдут: напрямую или через VPN.",
+            "Whether important sites open now and which route they take.")) {
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                results = emptyMap()
+                val st = Store.current
+                kotlinx.coroutines.coroutineScope {
+                    st.checkSites.map { h -> async(kotlinx.coroutines.Dispatchers.IO) { Actions.checkSite(h, st) } }
+                        .forEach { d -> val r = d.await(); results = results + (r.host to r) }
+                }
+                busy = false
+            }
+        }) { Text(if (busy) t("Проверяю…", "Checking…") else t("Проверить все", "Check all")) }
+        s.checkSites.forEach { h ->
+            val r = results[h]
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(when { r == null -> "·"; r.ok -> "✅"; else -> "❌" }, Modifier.width(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(h)
+                    if (r != null) Muted((if (r.direct) t("напрямую", "direct") else t("через VPN", "via VPN")) +
+                        " · ${r.ms} мс" + if (r.note.isNotEmpty()) " · ${r.note}" else "", 11)
+                }
+                if (r != null && !r.ok && !r.direct) {
+                    TextButton(onClick = {
+                        Store.update { st -> if ("*.$h" in st.directHosts) st else st.copy(directHosts = st.directHosts + "*.$h") }
+                    }) { Text(t("Напрямую", "Direct"), fontSize = 12.sp) }
+                }
+                IconButton(onClick = { Store.update { st -> st.copy(checkSites = st.checkSites - h) } }) {
+                    Icon(Icons.Filled.Delete, t("Убрать", "Remove"))
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(newSite, { newSite = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("example.com") })
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                cleanHost(newSite)?.removePrefix("*.")?.let { v ->
+                    Store.update { st -> if (v in st.checkSites) st else st.copy(checkSites = st.checkSites + v) }
+                    newSite = ""
+                }
+            }) { Text("+") }
+        }
+        Muted(t("Если сайт не открывается через VPN — нажмите «Напрямую» и затем «Отправить в Happ».",
+            "If a site fails via VPN, tap “Direct” and then “Send to Happ”."), 12)
+    }
+}
+
+/** Подписка на списки сайтов по ссылке (обновляются раз в сутки). */
+@Composable
+private fun ListsSection() {
+    val s by Store.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("direct") }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val kinds = listOf("direct" to t("Напрямую", "Direct"), "proxy" to t("Через VPN", "Via VPN"), "block" to t("Блокировать", "Block"))
+    Section(t("Списки сайтов по ссылке", "Site lists by URL"),
+        t("Подпишитесь на список, который ведут другие (по домену на строку): Happ Split будет обновлять его раз в сутки. После обновления нажмите «Отправить в Happ».",
+            "Subscribe to a list (one domain per line); refreshed daily. Then tap “Send to Happ”.")) {
+        s.lists.forEach { l ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(l.url.substringAfter("://").take(48), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                    Muted((kinds.toMap()[l.kind] ?: l.kind) + " · " + t("доменов: ", "domains: ") + l.domains.size +
+                        (l.error?.let { " · ⚠ $it" } ?: ""), 11)
+                }
+                IconButton(onClick = { Store.update { st -> st.copy(lists = st.lists.filterNot { it.url == l.url }) } }) {
+                    Icon(Icons.Filled.Delete, t("Удалить", "Delete"))
+                }
+            }
+        }
+        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("https://…/list.txt") })
+        Choice(kinds, kind) { kind = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !busy && url.startsWith("http"), onClick = {
+                busy = true
+                msg = null
+                scope.launch {
+                    runCatching { Actions.fetchList(url) }.onSuccess { d ->
+                        if (d.isEmpty()) msg = t("В списке не нашлось доменов", "No domains found")
+                        else {
+                            Store.update { st -> st.copy(lists = st.lists.filterNot { it.url == url.trim() } +
+                                app.splitvpn.data.RemoteList(url.trim(), kind, d, System.currentTimeMillis())) }
+                            msg = t("Добавлено доменов: ", "Domains added: ") + d.size
+                            url = ""
+                        }
+                    }.onFailure { msg = it.message }
+                    busy = false
+                }
+            }) { Text(if (busy) t("Загружаю…", "Loading…") else t("Подписаться", "Subscribe")) }
+            if (s.lists.isNotEmpty()) OutlinedButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch { Actions.refreshLists(force = true); busy = false }
+            }) { Text(t("Обновить", "Refresh")) }
+        }
+        msg?.let { Muted(it, 12) }
     }
 }
 
