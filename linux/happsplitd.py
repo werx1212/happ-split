@@ -222,8 +222,16 @@ def main():
     traffic = Traffic()
     seen = {}  # ip -> когда истекает в nft
     last_stats = 0
+    last_cg = 0
     while True:
         now = time.time()
+        if now - last_cg >= 1:
+            # новые ячейки приложений (запуск программы, Flatpak) — в наборы nft за секунду
+            last_cg = now
+            try:
+                h.sync_cgroups()
+            except Exception:  # noqa: BLE001 — служба не должна падать
+                pass
         if now - last_stats >= 5:
             m.reload()
             write_stats(seen)

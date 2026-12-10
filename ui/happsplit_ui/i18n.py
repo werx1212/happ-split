@@ -202,6 +202,10 @@ EN = {
     "Провайдер не видит, какие сайты вы открываете. Минус: локальные имена роутера (*.lan) могут не открываться.":
         "Your ISP can't see which sites you open. Downside: router names (*.lan) may stop resolving.",
     "Драйвер WinDivert": "WinDivert driver",
+    "авто": "auto",
+    "Порт SOCKS Happ": "Happ SOCKS port",
+    "Куда отправлять трафик «через VPN». «авто» — Happ Split сам найдёт порт, который слушает Happ.":
+        "Where “via VPN” traffic goes. “auto” lets Happ Split find the port Happ listens on.",
     "Нужен для маршрута «Напрямую» у программ и режима «Всё напрямую». Нагружает процессор при большом трафике.":
         "Needed for per-app “Direct” and the “All direct” mode. Uses CPU under heavy traffic.",
     "Запоминать пароль": "Remember password",

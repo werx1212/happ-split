@@ -14,6 +14,8 @@ install -m 644 common.py qt_backend.py gui_gtk.py "$L/"
 install -d "$L/happsplit_ui"
 install -m 644 ../ui/happsplit_ui/*.py "$L/happsplit_ui/"
 install -m 644 happsplit.service happsplit.timer happsplit-boot.service happsplitd.service "$ROOT/usr/lib/systemd/system/"
+install -d "$ROOT/usr/lib/systemd/user"
+install -m 644 happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice "$ROOT/usr/lib/systemd/user/"
 install -m 644 happsplit.desktop "$ROOT/usr/share/applications/"
 for s in 16 24 32 48 64 128 256; do
     install -D -m 644 "icons/happsplit-$s.png" "$ROOT/usr/share/icons/hicolor/${s}x${s}/apps/happsplit.png"
@@ -51,6 +53,11 @@ if [ "$1" = configure ]; then
         python3 -I /usr/local/lib/happsplit/helper.py refresh || true
     fi
     nft delete table inet appks 2>/dev/null || true
+    systemctl --global enable happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice >/dev/null 2>&1 || true
+    for u in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+        systemctl --user -M "$u@" daemon-reload >/dev/null 2>&1 || true
+        systemctl --user -M "$u@" start happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice >/dev/null 2>&1 || true
+    done
 fi
 SH
 
@@ -59,6 +66,7 @@ cat > "$ROOT/DEBIAN/prerm" <<'SH'
 # При удалении снимаем правила и возвращаем обёрнутые программы и ярлыки (иначе они не запустятся).
 if [ "$1" = remove ]; then
     systemctl disable --now happsplit.timer happsplit-boot.service happsplitd.service >/dev/null 2>&1 || true
+    systemctl --global disable happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice >/dev/null 2>&1 || true
     pkill -f /usr/local/lib/happsplit/tray.py 2>/dev/null || true
     python3 -I /usr/local/lib/happsplit/helper.py off || true
     for p in $(python3 -c 'import json;print(" ".join(json.load(open("/var/lib/happsplit/wrapped.json"))))' 2>/dev/null); do

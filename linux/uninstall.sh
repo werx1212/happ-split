@@ -17,6 +17,8 @@ for f in /home/*/.local/share/applications/*.desktop /root/.local/share/applicat
     echo "Ярлык восстановлен: $f"
 done
 rm -f /usr/share/icons/hicolor/*/apps/happsplit.png
+systemctl --global disable happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice >/dev/null 2>&1
+rm -f /etc/systemd/user/happsplit{direct,force,only,autoks}.slice
 rm -rf /usr/local/lib/happsplit /etc/happsplit /var/lib/happsplit
 rm -f /usr/share/applications/happsplit.desktop /usr/share/polkit-1/actions/org.happsplit.helper.policy \
       /etc/systemd/system/happsplit.{service,timer} /etc/systemd/system/happsplit-boot.service \

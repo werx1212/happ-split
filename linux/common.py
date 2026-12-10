@@ -205,11 +205,15 @@ def delete_profile(name):
 # ---------- процессы ----------
 
 def processes():
-    """Запущенные процессы, у которых группа Happ Split. -> [(pid, имя, маршрут)]."""
+    """Запущенные программы с особым маршрутом. -> [(pid, имя, маршрут)].
+
+    Узнаём по ячейке systemd (happsplit*.slice), по метке HAPPSPLIT_CLASS (Flatpak) или по группе
+    (программы, запущенные прежней версией)."""
+    slice_cls = {v: k for k, v in helper.SLICES.items()}
     gids = {}
     for name in GROUP_LABEL:
         try:
-            gids[grp.getgrnam(name).gr_gid] = GROUP_LABEL[name]
+            gids[grp.getgrnam(name).gr_gid] = name
         except KeyError:
             pass
     out = []
@@ -217,16 +221,25 @@ def processes():
         if not pid.isdigit():
             continue
         try:
-            with open(f"/proc/{pid}/status") as f:
-                status = f.read()
-            m = re.search(r"^Gid:\s+(\d+)", status, re.M)
-            if not m or int(m.group(1)) not in gids:
+            with open(f"/proc/{pid}/cgroup") as f:
+                cg = f.read()
+            cls = next((c for sl, c in slice_cls.items() if "/" + sl + "/" in cg), None)
+            if cls is None:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    m = re.search(rb"(?:^|\0)HAPPSPLIT_CLASS=([a-z]+)", f.read())
+                cls = m.group(1).decode() if m else None
+            if cls is None:
+                with open(f"/proc/{pid}/status") as f:
+                    g = re.search(r"^Gid:\s+(\d+)", f.read(), re.M)
+                cls = gids.get(int(g.group(1))) if g else None
+            if cls not in GROUP_LABEL:
                 continue
             try:
                 name = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
             except OSError:
-                name = re.search(r"^Name:\s+(.*)$", status, re.M).group(1)
-            out.append((int(pid), name, gids[int(m.group(1))]))
+                with open(f"/proc/{pid}/comm") as f:
+                    name = f.read().strip()
+            out.append((int(pid), name, GROUP_LABEL[cls]))
         except (OSError, AttributeError):
             continue
     return sorted(out, key=lambda x: (x[2], x[1].lower(), x[0]))
