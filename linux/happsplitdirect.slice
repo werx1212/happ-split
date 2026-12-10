@@ -1,0 +1,5 @@
+[Unit]
+Description=Happ Split: программы с особым маршрутом (direct)
+
+[Install]
+WantedBy=default.target

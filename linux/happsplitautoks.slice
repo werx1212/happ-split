@@ -1,0 +1,5 @@
+[Unit]
+Description=Happ Split: программы с особым маршрутом (autoks)
+
+[Install]
+WantedBy=default.target

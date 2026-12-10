@@ -41,6 +41,11 @@ GROUPS = {("direct", False): "vpndirect", ("direct", True): "vpndirect",
           ("vpn", False): "vpnforce", ("vpn", True): "vpnonly",
           ("default", True): "vpnautoks"}
 ALL_GROUPS = sorted(set(GROUPS.values()))
+# Класс приложения теперь задаётся не группой (она ломала доступ к файлам через портал документов),
+# а systemd-ячейкой (cgroup) пользователя: launch запускает программу в happsplit<класс>.slice.
+SLICES = {"vpndirect": "happsplitdirect.slice", "vpnforce": "happsplitforce.slice",
+          "vpnonly": "happsplitonly.slice", "vpnautoks": "happsplitautoks.slice"}
+CGROOT = "/sys/fs/cgroup"
 ROUTES = ("default", "direct", "vpn")
 MODES = ("vpn", "direct")
 
@@ -265,6 +270,97 @@ def uid(name):
         return None
 
 
+# ---------- ячейки (cgroup) приложений ----------
+
+def cgroup_targets():
+    """-> {(класс, уровень): {путь cgroup}}.
+
+    Уровень 4 — наши ячейки user.slice/user-UID.slice/user@UID.service/happsplit*.slice (всё внутри них).
+    Уровень 5 — ячейки Flatpak-приложений (app-flatpak-*.scope): flatpak сам переносит программу туда,
+    поэтому их находим по метке HAPPSPLIT_CLASS в окружении процесса.
+    """
+    out = {}
+    base = os.path.join(CGROOT, "user.slice")
+    try:
+        users = [d for d in os.listdir(base) if re.match(r"^user-\d+\.slice$", d)]
+    except OSError:
+        users = []
+    for u in users:
+        uid_ = u[5:-6]
+        for cls, sl in SLICES.items():
+            rel = f"user.slice/{u}/user@{uid_}.service/{sl}"
+            if os.path.isdir(os.path.join(CGROOT, rel)):
+                out.setdefault((cls, 4), set()).add(rel)
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        pids = []
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/cgroup") as f:
+                cg = f.read().strip().split("::", 1)[-1].lstrip("/")
+        except OSError:
+            continue
+        parts = cg.split("/")
+        if len(parts) < 5 or not parts[4].startswith("app-flatpak-") or not parts[4].endswith(".scope"):
+            continue
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                m = re.search(rb"(?:^|\0)HAPPSPLIT_CLASS=([a-z]+)", f.read())
+        except OSError:
+            continue
+        if m and m.group(1).decode() in SLICES:
+            out.setdefault((m.group(1).decode(), 5), set()).add("/".join(parts[:5]))
+    return out
+
+
+def cg_set(cls, level):
+    return f"cg_{cls}_{level}"
+
+
+_cg_known = set()
+_cg_full = 0.0
+
+
+def sync_cgroups(force=False):
+    """Добавить найденные ячейки в наборы nft (обеих таблиц). Ошибки (ячейка уже исчезла) пропускаем."""
+    global _cg_full
+    import time as _t
+    now = _t.time()
+    if force or now - _cg_full > 30:
+        _cg_known.clear()
+        _cg_full = now
+    added = 0
+    for (cls, level), paths in cgroup_targets().items():
+        for path in paths:
+            key = (cls, level, path)
+            if key in _cg_known:
+                continue
+            tables = [("ip", "happsplit")]
+            if cls in ("vpnonly", "vpnautoks"):
+                tables.append(("inet", "happsplit_ks"))
+            ok = True
+            for fam, tbl in tables:
+                r = run(["nft", f'add element {fam} {tbl} {cg_set(cls, level)} {{ "{path}" }}'], check=False)
+                ok = ok and r.returncode == 0
+            if ok:
+                _cg_known.add(key)
+                added += 1
+    return added
+
+
+def _cg_sets(classes):
+    L = []
+    for cls in classes:
+        for level in (4, 5):
+            L += [f"  set {cg_set(cls, level)} {{", f"    typeof socket cgroupv2 level {level}", "  }"]
+    return L
+
+
+def _cg_match(cls):
+    return [f"socket cgroupv2 level {lv} @{cg_set(cls, lv)}" for lv in (4, 5)]
+
+
 # ---------- генерация правил ----------
 
 def render(cfg, wan, hosts=()):
@@ -278,7 +374,7 @@ def render(cfg, wan, hosts=()):
          "    type ipv4_addr; flags interval; auto-merge;"]
     if hosts:
         L.append("    elements = { " + ", ".join(sorted(hosts)) + " }")
-    L += ["  }",
+    L += ["  }"] + _cg_sets(SLICES) + [
           # IP доменов из «Хостов напрямую», пойманные в DNS-ответах (их добавляет happsplitd)
           "  set dyn_hosts {",
           "    type ipv4_addr; flags timeout;",
@@ -297,10 +393,13 @@ def render(cfg, wan, hosts=()):
     L.append(f"    ip daddr @direct_hosts meta mark set {MARK} accept")
     L.append(f"    ip daddr @dyn_hosts meta mark set {MARK} accept")
     # приложения «Через VPN» (с kill switch и без) — никогда не в обход
+    for cls in ("vpnforce", "vpnonly"):
+        L += [f"    {m} accept" for m in _cg_match(cls)]
     vpn = [str(g[n]) for n in ("vpnforce", "vpnonly") if g[n] is not None]
-    if vpn:
+    if vpn:  # программы, запущенные ещё старой версией (через группу)
         L.append(f"    meta skgid {{ {', '.join(vpn)} }} accept")
     # приложения «Напрямую»
+    L += [f"    {m} meta mark set {MARK} accept" for m in _cg_match("vpndirect")]
     if g["vpndirect"] is not None:
         L.append(f"    meta skgid {g['vpndirect']} meta mark set {MARK} accept")
     # всё остальное (включая «По режиму») — по режиму
@@ -331,12 +430,14 @@ def render(cfg, wan, hosts=()):
     # и не помечено «напрямую» (локальная сеть разрешена)
     L += ["", "table inet happsplit_ks {",
           "  counter ks_blocked {",
-          "  }",
+          "  }"] + _cg_sets(("vpnonly", "vpnautoks")) + [
           "  chain output {",
           "    type filter hook output priority filter; policy accept;"]
     ks = [str(g[n]) for n in ("vpnonly", "vpnautoks") if g[n] is not None]
+    sels = [m for cls in ("vpnonly", "vpnautoks") for m in _cg_match(cls)]
     if ks:
-        sel = f"meta skgid {{ {', '.join(ks)} }}"
+        sels.append(f"meta skgid {{ {', '.join(ks)} }}")
+    for sel in sels:
         L += [f'    {sel} oif "lo" accept',
               f'    {sel} oifname "{tun}" accept',
               f"    {sel} meta mark {MARK} accept",
@@ -458,6 +559,7 @@ def refresh(offline=False):
         return
     wan, gw = detect_wan(cfg["tun"])
     nft_apply(render(cfg, wan, resolve_hosts(cfg["hosts"], offline)))
+    sync_cgroups(force=True)
     if wan:
         routing_on(wan, gw)
         print(f"Правила применены. Обход VPN через {wan} ({gw}).")

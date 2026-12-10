@@ -124,7 +124,11 @@ def check_file(path, name, sums):
 
 
 def release_version(sums):
-    """Версия релиза по именам файлов в подписанном списке (happsplit_1.4.0_all.deb и т.п.)."""
+    """Версия релиза по имени пакета в подписанном списке (happsplit_1.4.0_all.deb), иначе по любому файлу."""
+    for name in sums:
+        m = re.fullmatch(r"happsplit_(\d+\.\d+\.\d+)_all\.deb", name)
+        if m:
+            return m.group(1)
     for name in sums:
         m = re.search(r"(\d+\.\d+\.\d+)", name)
         if m:

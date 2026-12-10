@@ -29,6 +29,14 @@ done
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 install -m 644 org.happsplit.helper.policy /usr/share/polkit-1/actions/
 install -m 644 happsplit-tray.desktop /etc/xdg/autostart/
+# ячейки systemd для программ с особым маршрутом (по ним правила узнают трафик программы)
+install -d -m 755 /etc/systemd/user
+install -m 644 happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice /etc/systemd/user/
+systemctl --global enable happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice >/dev/null 2>&1 || true
+for u in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $2}'); do
+    systemctl --user -M "$u@" daemon-reload >/dev/null 2>&1 || true
+    systemctl --user -M "$u@" start happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice >/dev/null 2>&1 || true
+done
 install -m 644 happsplit.service happsplit.timer happsplit-boot.service happsplitd.service /etc/systemd/system/
 if [ -d /etc/NetworkManager/dispatcher.d ]; then
     install -m 755 90-happsplit /etc/NetworkManager/dispatcher.d/

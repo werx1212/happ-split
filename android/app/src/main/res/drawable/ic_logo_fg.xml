@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Логотип: путь, который расходится на два (через VPN и напрямую) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M54,78 L54,56" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M54,56 C54,46 40,46 39,35" />
+    <path android:strokeColor="#B3FFFFFF" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M54,56 C54,46 68,46 69,35" />
+    <path android:fillColor="#7EF0B0" android:pathData="M39,33 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M69,33 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+</vector>
