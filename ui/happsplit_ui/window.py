@@ -8,12 +8,17 @@ from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
-                               QTabWidget, QVBoxLayout, QWidget, QCheckBox)
+                               QRadioButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
-from . import i18n, logo, presets, theme, update_ui
+from . import i18n, logo, presets, theme, transfer, update_ui
 from . import widgets as W
 from .backend import Prefs
 from .i18n import t
+
+try:
+    from .version import VERSION
+except ImportError:
+    VERSION = "0.0.0"
 
 ROUTE_KEYS = ["default", "vpn", "direct"]
 ROUTE_TEXT = {"default": "Как в режиме", "vpn": "Через VPN", "direct": "Напрямую"}
@@ -1091,6 +1096,8 @@ class Settings(QDialog):
         lay.addWidget(W.hbox(self.prof, load, save, delete, None))
 
         lay.addWidget(W.label(t("Файл настроек"), "h2"))
+        lay.addWidget(W.label(t("Программы, сайты и профили одним файлом — чтобы перенести на другой компьютер, "
+                                "в том числе с Linux на Windows или Mac."), "muted", wrap=True))
         exp = W.button(t("Экспорт…"))
         imp = W.button(t("Импорт…"))
         exp.clicked.connect(self.on_export)
@@ -1169,23 +1176,116 @@ class Settings(QDialog):
             self.fill_profiles()
 
     def on_export(self):
-        path, _ = QFileDialog.getSaveFileName(self, t("Экспорт…"), "happsplit.json", "JSON (*.json)")
-        if path:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(self.win.cfg, f, ensure_ascii=False, indent=2)
-
-    def on_import(self):
-        path, _ = QFileDialog.getOpenFileName(self, t("Импорт…"), "", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, t("Экспорт…"), "happsplit" + transfer.EXT,
+                                              t("Настройки Happ Split (*{ext})", ext=transfer.EXT))
         if not path:
             return
+        if not path.endswith(transfer.EXT):
+            path += transfer.EXT
+        be = self.win.backend
+        profiles = {}
+        for name in be.list_profiles():
+            try:
+                profiles[name] = be.load_profile(name)
+            except (OSError, ValueError):
+                pass
+        bundle = transfer.build(self.win.cfg, profiles, self.win.prefs.data, be.platform, VERSION)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(transfer.dump(bundle))
+        except OSError as e:
+            QMessageBox.warning(self, "Happ Split", str(e))
+            return
+        QMessageBox.information(self, "Happ Split", t("Настройки сохранены в файл:\n{path}\n\nПеренесите его на другой "
+                                                      "компьютер и нажмите там «Импорт…».", path=path))
+
+    def on_import(self):
+        path, _ = QFileDialog.getOpenFileName(self, t("Импорт…"), "",
+                                              t("Настройки Happ Split (*{ext} *.json)", ext=transfer.EXT))
+        if path:
+            self.import_file(path)
+
+    def import_file(self, path, ask=True):
+        """ask=False — без вопросов (для тестов): заменить настройки и взять профили."""
+        be = self.win.backend
         try:
             with open(path, encoding="utf-8") as f:
-                self.win.cfg = self.win.backend.validate(json.load(f))
+                bundle = transfer.parse(f.read(), be.platform)
+            installed = be.menu_apps() if bundle["platform"] != be.platform else []
+            cfg, report = transfer.adapt(bundle["config"], bundle["platform"], be, installed)
+            be.validate(cfg)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Happ Split", t("Файл не подходит: {e}", e=e))
-            return
+            return None
+        dlg = ImportDialog(self, bundle, report)
+        if ask and not dlg.exec():
+            return None
+        self.win.cfg = be.validate(transfer.merge(self.win.cfg, cfg, dlg.replace.isChecked()))
+        if dlg.profiles.isChecked():
+            have = set(be.list_profiles())
+            for name, pcfg in bundle["profiles"].items():
+                try:
+                    pc, _ = transfer.adapt(pcfg, bundle["platform"], be, installed)
+                    new = transfer.profile_name(name, have)
+                    be.save_profile(new, be.validate(pc))
+                    have.add(new)
+                except Exception:  # noqa: BLE001 — профиль, который не подошёл, пропускаем
+                    pass
+            self.fill_profiles()
+        if dlg.look.isChecked():
+            for k, v in bundle["prefs"].items():
+                self.win.prefs.set(k, v)
+            self.win.apply_theme()
         self.win.fill_all()
         self.win.changed()
+        return report
+
+
+class ImportDialog(QDialog):
+    """Что в файле и как его взять."""
+    PLATFORM = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
+
+    def __init__(self, parent, bundle, report):
+        super().__init__(parent)
+        self.setWindowTitle(t("Импорт настроек"))
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+        src = self.PLATFORM.get(bundle["platform"], bundle["platform"])
+        lines = [t("Файл с компьютера: {src}", src=src)]
+        if report["apps_total"]:
+            lines.append(t("Программ: {n} из {total}", n=report["apps"], total=report["apps_total"]))
+        lines.append(t("Сайтов напрямую: {n}, через VPN: {m}", n=report["hosts"], m=report["vpn_hosts"]))
+        lay.addWidget(W.label("\n".join(lines), wrap=True))
+        if not report["same"] and report["apps_total"]:
+            lay.addWidget(W.label(t("Файл с другой системы: программы найдены по названию среди установленных."),
+                                  "muted", wrap=True))
+        if report["missing"]:
+            lay.addWidget(W.label(t("Не найдены здесь: {names}", names=", ".join(report["missing"][:15]) +
+                                    ("…" if len(report["missing"]) > 15 else "")), "faint", wrap=True))
+        if report["bad_hosts"]:
+            lay.addWidget(W.label(t("Пропущены адреса: {names}", names=", ".join(report["bad_hosts"][:10])),
+                                  "faint", wrap=True))
+        self.replace = QRadioButton(t("Заменить текущие настройки"))
+        add = QRadioButton(t("Добавить к текущим"))
+        self.replace.setChecked(True)
+        lay.addWidget(self.replace)
+        lay.addWidget(add)
+        n = len(bundle["profiles"])
+        self.profiles = QCheckBox(t("Профили из файла ({n})", n=n))
+        self.profiles.setChecked(n > 0)
+        self.profiles.setVisible(n > 0)
+        lay.addWidget(self.profiles)
+        self.look = QCheckBox(t("Тема и язык окна"))
+        self.look.setChecked(False)
+        self.look.setVisible(bool(bundle["prefs"]))
+        lay.addWidget(self.look)
+        ok = W.button(t("Импортировать"), "primary")
+        cancel = W.button(t("Отмена"))
+        ok.clicked.connect(self.accept)
+        cancel.clicked.connect(self.reject)
+        lay.addWidget(W.hbox(None, cancel, ok))
 
 
 def make_app(argv=None):
