@@ -1,4 +1,5 @@
-"""Что окну нужно от системы. Реализации: linux/qt_backend.py и windows/happsplit_win/qt_backend.py."""
+"""Что окну нужно от системы. Реализации: linux/qt_backend.py, windows/happsplit_win/qt_backend.py,
+macos/happsplit_mac/qt_backend.py."""
 import json
 import os
 
@@ -9,6 +10,7 @@ class Backend:
     can_direct_apps = True      # маршрут «Напрямую» для отдельных приложений
     can_dns_vpn = False         # галочка «DNS через VPN»
     can_driver = False          # галочка «Драйвер» (Windows Full)
+    can_socks_port = False      # поле «Порт SOCKS Happ» (macOS)
     can_profiles = False
     can_processes = False
     can_remember_password = False  # пароль спрашивает polkit (Linux); на Windows окно уже от администратора
