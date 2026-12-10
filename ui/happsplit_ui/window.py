@@ -6,7 +6,7 @@ import threading
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
                                QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
 from . import i18n, logo, presets, theme
@@ -959,6 +959,14 @@ class Settings(QDialog):
             lay.addWidget(self.row(t("DNS через VPN"), t("Провайдер не видит, какие сайты вы открываете. Минус: "
                                                          "локальные имена роутера (*.lan) могут не открываться."),
                                    self.dns))
+        if be.can_socks_port:
+            self.socks = QSpinBox()
+            self.socks.setRange(0, 65535)
+            self.socks.setSpecialValueText(t("авто"))
+            self.socks.setValue(int(win.cfg.get("socks_port", 0) or 0))
+            self.socks.valueChanged.connect(lambda v: self.set_cfg("socks_port", v))
+            lay.addWidget(self.row(t("Порт SOCKS Happ"), t("Куда отправлять трафик «через VPN». «авто» — Happ Split "
+                                                           "сам найдёт порт, который слушает Happ."), self.socks))
         if be.can_driver:
             self.drv = W.Switch(win.cfg.get("driver", False))
             self.drv.toggled.connect(lambda on: self.set_cfg("driver", on))
