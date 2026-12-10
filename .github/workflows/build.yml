@@ -27,15 +27,24 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends nftables && sudo python3 linux/tests/netns_rules.py
       - name: Пакет .deb и архив
         run: |
-          VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || VER="0.0.0~dev${GITHUB_RUN_NUMBER}"
+          VER=$(.github/stamp-version.sh)
           OUT=$PWD/dist linux/build-deb.sh "$VER"
-          git archive --format=tar.gz --prefix="happsplit-linux-$VER/" -o "dist/happsplit-linux-$VER.tar.gz" HEAD linux ui LICENSE
+          tar --exclude=__pycache__ --exclude='linux/tests' --transform "s,^,happsplit-linux-$VER/," \
+              -czf "dist/happsplit-linux-$VER.tar.gz" linux ui LICENSE
           dpkg-deb -I dist/*.deb
       - name: Установка пакета (проверка)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ./dist/*.deb
           test -x /usr/local/lib/happsplit/helper.py
+      - name: Обновление через helper.py update (.deb, затем архив)
+        run: |
+          mkdir /tmp/upd
+          (cd linux && OUT=/tmp/upd ./build-deb.sh 9.9.9)
+          cp -r linux ui LICENSE /tmp/ && rm -rf /tmp/linux/tests
+          printf 'VERSION = "9.9.10"\n' > /tmp/ui/happsplit_ui/version.py
+          tar -C /tmp --transform "s,^,happsplit-linux-9.9.10/," -czf /tmp/upd/happsplit-linux-9.9.10.tar.gz linux ui LICENSE
+          sudo python3 -I linux/tests/update_deb.py /tmp/upd
           sudo apt-get remove -y happsplit
       - uses: actions/upload-artifact@v4
         with:
@@ -69,6 +78,9 @@ jobs:
       - name: Проверка «только с VPN» на настоящей Windows (IFEO)
         working-directory: windows
         run: python tests/integration_launcher.py
+      - name: Версия сборки
+        shell: bash
+        run: .github/stamp-version.sh
       - name: Сборка HappSplit-Lite.exe (без драйвера) и HappSplit-Full.exe (с WinDivert)
         working-directory: windows
         run: |
@@ -139,7 +151,7 @@ jobs:
       - name: Сборка Happ Split.app и .dmg (подпись ad-hoc)
         working-directory: macos
         run: |
-          VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || VER="0.0.0-dev${GITHUB_RUN_NUMBER}"
+          VER=$(SEP=- ../.github/stamp-version.sh)
           ./build-app.sh "$VER"
           ls "dist/Happ Split.app/Contents/Resources" "dist/Happ Split.app/Contents/Frameworks" | head -40
       - name: Конфиги проверяет сам sing-box
@@ -148,6 +160,9 @@ jobs:
       - name: Хелпер и TUN на настоящем Mac
         working-directory: macos
         run: tests/integration_macos.sh
+      - name: Обновление .app из образа (скрипт от root)
+        working-directory: macos
+        run: python tests/update_macos.py
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.runner }}
@@ -165,6 +180,17 @@ jobs:
           merge-multiple: true
       - name: Контрольные суммы
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Подпись для автообновления (Ed25519)
+        env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "нет секрета UPDATE_SIGNING_KEY"; exit 1; }
+          umask 077; printf '%s\n' "$KEY" > /tmp/k.pem
+          openssl pkeyutl -sign -inkey /tmp/k.pem -rawin -in dist/SHA256SUMS.txt | base64 -w0 > dist/SHA256SUMS.txt.sig
+          rm /tmp/k.pem
+          # проверка тем же кодом, что в программе
+          python3 -c "import sys; sys.path.insert(0, 'ui'); from happsplit_ui import sigcheck as s; \
+            s.verified_sums(open('dist/SHA256SUMS.txt','rb').read(), open('dist/SHA256SUMS.txt.sig').read()); print('подпись ок')"
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

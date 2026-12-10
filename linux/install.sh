@@ -14,9 +14,14 @@ python3 -c 'import gi; gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev
     || echo "Совет: для значка в трее GNOME/KDE поставьте gir1.2-ayatanaappindicator3-0.1"
 install -d -m 755 /usr/local/lib/happsplit /etc/happsplit /var/lib/happsplit
 install -m 755 helper.py launch gui.py tray.py tray_gtk.py notice.py happsplitd.py happsplit-helper happsplit-helper-keep /usr/local/lib/happsplit/
-install -m 644 common.py qt_backend.py gui_gtk.py /usr/local/lib/happsplit/
+install -m 644 common.py qt_backend.py gui_gtk.py selfupdate.py /usr/local/lib/happsplit/
 install -d -m 755 /usr/local/lib/happsplit/happsplit_ui
 install -m 644 ../ui/happsplit_ui/*.py /usr/local/lib/happsplit/happsplit_ui/
+# версия: в архиве релиза уже вписана; при установке из git-папки берём git describe (v1.3.0-5-gabc)
+if grep -q 'VERSION = "0.0.0"' ../ui/happsplit_ui/version.py && command -v git >/dev/null; then
+    V=$(git -c safe.directory='*' -C .. describe --tags 2>/dev/null | sed 's/^v//')
+    [ -n "$V" ] && printf 'VERSION = "%s"\n' "$V" > /usr/local/lib/happsplit/happsplit_ui/version.py
+fi
 install -m 644 happsplit.desktop /usr/share/applications/
 for s in 16 24 32 48 64 128 256; do
     install -D -m 644 "icons/happsplit-$s.png" "/usr/share/icons/hicolor/${s}x${s}/apps/happsplit.png"

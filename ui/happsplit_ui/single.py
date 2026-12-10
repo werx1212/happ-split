@@ -33,3 +33,12 @@ def listen(on_message):
             read()
     _server.newConnection.connect(accept)
     return _server
+
+
+def stop():
+    """Освободить имя (перед перезапуском после обновления, чтобы новый процесс не отдал управление старому)."""
+    global _server
+    if _server is not None:
+        _server.close()
+        _server = None
+    QLocalServer.removeServer(NAME)

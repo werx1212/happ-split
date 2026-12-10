@@ -257,4 +257,22 @@ EN = {
     "Данные копятся с момента запуска службы Happ Split и хранятся только за последний час.":
         "Data is collected since the Happ Split service started and kept for the last hour only.",
     "макс. ": "max ", "сейчас": "now", "−{m} мин": "−{m} min", "МБ/с": "MB/s", "КБ/с": "KB/s", "Б/с": "B/s",
+    # обновления
+    "Что нового": "What's new", "Обновить": "Update", "Скачать": "Download",
+    "Проверять обновления": "Check for updates",
+    "Раз в 6 часов. Перед установкой проверяется подпись автора.":
+        "Every 6 hours. The author's signature is checked before installing.",
+    "Ставить обновления сами": "Install updates automatically",
+    "Не ждать нажатия «Обновить».": "Don't wait for the Update button.",
+    "Пароль всё равно спросят.": "You will still be asked for the password.",
+    "Проверить сейчас": "Check now", "Версия {v}": "Version {v}",
+    "Проверяю обновления…": "Checking for updates…",
+    "Скачиваю обновление… {p}%": "Downloading update… {p}%",
+    "Устанавливаю обновление…": "Installing update…",
+    "Доступна версия {v}": "Version {v} is available",
+    "Установлена последняя версия": "You have the latest version",
+    "Не удалось проверить обновления: {e}": "Could not check for updates: {e}",
+    "Обновление не установлено: {e}": "Update not installed: {e}",
+    "Обновить до {v}": "Update to {v}",
+    "Откройте меню значка → «Обновить».": "Open the tray menu → Update.",
 }

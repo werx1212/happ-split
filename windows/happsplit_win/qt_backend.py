@@ -41,6 +41,21 @@ class WindowsBackend(Backend):
     can_profiles = True
     exe_filter = "Программы (*.exe)"
 
+    can_update = getattr(sys, "frozen", False)  # из исходников обновлять нечего
+
+    def update_asset(self, version, names):
+        name = "HappSplit-Full.exe" if HAS_DRIVER else "HappSplit-Lite.exe"
+        return name if name in names else None
+
+    def install_update(self, folder, path, rel):
+        from . import selfupdate
+        selfupdate.install(folder, path)
+        return True, ""
+
+    def restart(self):
+        from . import selfupdate
+        selfupdate.restart()
+
     def __init__(self):
         self._menu = None
         self._icons = None

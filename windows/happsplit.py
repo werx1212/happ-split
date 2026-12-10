@@ -18,6 +18,9 @@ from happsplit_win import system as S
 
 def main():
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg != "--service":
+        from happsplit_win import selfupdate
+        selfupdate.cleanup_old()
     if arg == "--service":
         S.service_loop()
     elif arg == "--apply":
