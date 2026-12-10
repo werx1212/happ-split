@@ -28,18 +28,28 @@ fi
 # метка: по ней окно показывает активность программы, а трей находит процессы «только с VPN», если VPN упал
 [ -n "$tun" ] && export HAPPSPLIT_APP="$orig"
 
-if [ -n "$grp" ] && [ "$(id -gn)" != "$grp" ]; then
-    # Flatpak: FUSE-папка порталов документов (/run/user/UID/doc) пускает только процессы
-    # с основной группой пользователя, а у нас она другая — bwrap падает и приложение не открывается.
-    # Без портала документов приложение работает (файлы из домашней папки доступны как обычно).
-    if [ "$(basename "$real")" = flatpak ] && [ "${args[0]}" = run ]; then
-        args=(run --no-documents-portal "${args[@]:1}")
+if [ -n "$grp" ]; then
+    export HAPPSPLIT_CLASS="$grp"
+    case "$grp" in
+        vpndirect) slice=happsplitdirect.slice ;;
+        vpnforce) slice=happsplitforce.slice ;;
+        vpnonly) slice=happsplitonly.slice ;;
+        vpnautoks) slice=happsplitautoks.slice ;;
+    esac
+    # Программа запускается в своей systemd-ячейке (cgroup): по ней правила узнают её трафик.
+    # Группу больше не меняем — с другой группой не работали выбор файлов и перетаскивание
+    # (портал документов /run/user/UID/doc пускает только процессы с основной группой пользователя).
+    if [ -n "$slice" ] && command -v systemd-run >/dev/null 2>&1 && \
+        systemctl --user show-environment >/dev/null 2>&1; then
+        exec systemd-run --user --scope --quiet --collect --slice="$slice" -- "$real" "${args[@]}"
     fi
-    # sg выполняет команду через /bin/sh (dash), поэтому кавычки в стиле POSIX, а не printf %q
-    cmd="exec"
-    for a in "$real" "${args[@]}"; do
-        cmd+=" '${a//\'/\'\\\'\'}'"
-    done
-    exec sg "$grp" -c "$cmd"
+    # нет пользовательского systemd (редко) — по-старому, через группу
+    if [ "$(id -gn)" != "$grp" ]; then
+        cmd="exec"
+        for a in "$real" "${args[@]}"; do
+            cmd+=" '${a//\'/\'\\\'\'}'"
+        done
+        exec sg "$grp" -c "$cmd"
+    fi
 fi
 exec "$real" "${args[@]}"

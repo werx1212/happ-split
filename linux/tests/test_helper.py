@@ -38,13 +38,16 @@ class HelperTest(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "..", "launch")) as f:
             self.assertNotIn("printf '%q", f.read())
 
-    def run_launch(self, info, *argv):
-        """launch с подменённым helper (выдаёт info) и sg (печатает команду)."""
+    def run_launch(self, info, *argv, user_systemd=True):
+        """launch с подменённым helper (выдаёт info), systemd-run и sg (печатают, что запустили бы)."""
         import subprocess
         import tempfile
         src = open(os.path.join(os.path.dirname(__file__), "..", "launch")).read()
         src = src.replace('/usr/bin/python3 -I /usr/local/lib/happsplit/helper.py group-of "$orig"',
                           "printf '%s' " + shlex.quote(info))
+        src = src.replace("systemctl --user show-environment >/dev/null 2>&1", "true" if user_systemd else "false")
+        src = src.replace('exec systemd-run --user --scope --quiet --collect --slice="$slice" -- "$real" "${args[@]}"',
+                          'echo "scope $slice class=$HAPPSPLIT_CLASS: $real ${args[*]}"; exit')
         src = src.replace('exec sg "$grp" -c "$cmd"', 'echo "$cmd"; exit')
         src = src.replace('exec "$real" "${args[@]}"', 'echo "direct: $real ${args[*]}"')
         src = src.replace("/usr/bin/python3 -I /usr/local/lib/happsplit/notice.py", "true")
@@ -54,22 +57,33 @@ class HelperTest(unittest.TestCase):
         os.unlink(f.name)
         return r.returncode, r.stdout.strip()
 
-    def test_launch_flatpak(self):
-        """Под другой группой flatpak запускается без портала документов (иначе bwrap падает)."""
-        rc, out = self.run_launch("group=vpnforce\ntun=lo\nrequire_vpn=0\n",
-                                  "desktop:x", "/usr/bin/flatpak", "run", "org.x.App", "a'b")
-        self.assertEqual(out, "exec '/usr/bin/flatpak' 'run' '--no-documents-portal' 'org.x.App' 'a'\\''b'")
+    def test_launch_scope(self):
+        """Программа с классом запускается в своей ячейке systemd, группа не меняется (файлы через портал работают)."""
+        rc, out = self.run_launch("group=vpnonly\ntun=lo\nrequire_vpn=0\n",
+                                  "desktop:x", "/usr/bin/flatpak", "run", "org.x.App")
+        self.assertEqual(out, "scope happsplitonly.slice class=vpnonly: /usr/bin/flatpak run org.x.App")
+        # без пользовательского systemd — запасной путь через группу (POSIX-кавычки для dash)
+        rc, out = self.run_launch("group=vpnforce\ntun=lo\nrequire_vpn=0\n", "/usr/bin/x", "/usr/bin/x.real", "a'b",
+                                  user_systemd=False)
+        self.assertEqual(out, "exec '/usr/bin/x.real' 'a'\\''b'")
 
     def test_launch_require_vpn(self):
         # туннеля нет — приложение не запускается
         rc, out = self.run_launch("group=vpnonly\ntun=nosuchtun0\nrequire_vpn=1\n", "/usr/bin/x", "/usr/bin/x.real")
         self.assertEqual((rc, out), (1, ""))
-        # туннель есть (lo всегда поднят) — запускается с группой
+        # туннель есть (lo всегда поднят) — запускается в ячейке
         rc, out = self.run_launch("group=vpnforce\ntun=lo\nrequire_vpn=1\n", "/usr/bin/x", "/usr/bin/x.real")
-        self.assertEqual((rc, out), (0, "exec '/usr/bin/x.real'"))
+        self.assertEqual((rc, out), (0, "scope happsplitforce.slice class=vpnforce: /usr/bin/x.real"))
         # приложения нет в настройках — запускается как обычно
         rc, out = self.run_launch("", "/usr/bin/x", "/usr/bin/x.real", "a")
         self.assertEqual(out, "direct: /usr/bin/x.real a")
+
+    def test_render_cgroup(self):
+        cfg = h.validate({"mode": "direct", "apps": []})
+        s = h.render(cfg, "wlan0", set())
+        self.assertIn("set cg_vpnonly_4 {", s)
+        self.assertIn("socket cgroupv2 level 4 @cg_vpndirect_4 meta mark set 0x100 accept", s)
+        self.assertIn('socket cgroupv2 level 5 @cg_vpnautoks_5 counter name "ks_blocked" drop', s)
 
     def test_require_vpn_config(self):
         cfg = h.validate({"apps": [{"path": "/usr/bin/x", "route": "direct", "require_vpn": True}]})
