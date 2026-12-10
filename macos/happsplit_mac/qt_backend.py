@@ -58,9 +58,30 @@ class MacBackend(Backend):
     can_socks_port = True
     exe_filter = "Программы (*.app);;Все файлы (*)"
 
+    can_update = getattr(sys, "frozen", False)  # обновляется собранное .app, не исходники
+
     def __init__(self):
         self._apps = None
         self._icons = None
+        self._updated_bundle = None
+
+    # --- обновления ---
+    def update_asset(self, version, names):
+        from . import selfupdate
+        name = selfupdate.asset_name(version)
+        return name if name in names else None
+
+    def install_update(self, folder, path, rel):
+        from . import selfupdate
+        try:
+            self._updated_bundle = selfupdate.install(folder, path)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, str(e)
+        return True, ""
+
+    def restart(self):
+        from . import selfupdate
+        selfupdate.restart(self._updated_bundle or selfupdate.current_bundle())
 
     def _call(self, cmd, **kw):
         r = H.call(cmd, **kw)

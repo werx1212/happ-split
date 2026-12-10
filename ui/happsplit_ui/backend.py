@@ -16,6 +16,7 @@ class Backend:
     can_processes = False
     can_remember_password = False  # пароль спрашивает polkit (Linux); на Windows окно уже от администратора
     remember_password = False
+    can_update = False          # умеет ставить обновления сама (см. updater.py)
     exe_filter = "Программы (*)"
 
     def load_cfg(self):
@@ -71,6 +72,22 @@ class Backend:
 
     def processes(self):
         return []
+
+    # обновления
+    def update_asset(self, version, names):
+        """Какой файл релиза нужен этой сборке (имя из names) или None."""
+        return None
+
+    def install_update(self, folder, path, rel):
+        """Поставить скачанный и проверенный файл (блокирующий). -> (ok, текст).
+        После успеха окно вызывает restart()."""
+        raise NotImplementedError
+
+    def restart(self):
+        """Запустить обновлённую программу заново (текущий процесс окно затем закроет)."""
+        import subprocess
+        import sys
+        subprocess.Popen([sys.executable] + sys.argv, start_new_session=True)
 
     # профили — по умолчанию в папке настроек окна
     def list_profiles(self):

@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 
 import gi
 gi.require_version("Gio", "2.0")
@@ -71,6 +72,24 @@ class LinuxBackend(Backend):
 
     def check_ip(self):
         return common.check_ip() or []
+
+    # --- обновления ---
+    can_update = True
+
+    def update_asset(self, version, names):
+        """Стоит пакет .deb — обновляем пакетом, иначе архивом (как ставили install.sh)."""
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Status}", "happsplit"], capture_output=True, text=True)
+        deb = r.returncode == 0 and "installed" in r.stdout and " not-installed" not in r.stdout
+        name = f"happsplit_{version}_all.deb" if deb else f"happsplit-linux-{version}.tar.gz"
+        return name if name in names else None
+
+    def install_update(self, folder, path, rel):
+        r = subprocess.run(["pkexec", common.PKEXEC_HELPER, "update", folder, os.path.basename(path)],
+                           capture_output=True, text=True)
+        if r.returncode in (126, 127):
+            return False, "Пароль не введён"
+        out = (r.stdout + r.stderr).strip().splitlines()
+        return r.returncode == 0, out[-1] if out else ""
 
     # --- программы ---
     def _scan(self):

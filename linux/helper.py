@@ -12,6 +12,7 @@
   check                 внешний IP для каждого маршрута (без root, запрос к cloudflare.com/cdn-cgi/trace)
   myip                  (служебная) внешний IP текущего процесса в JSON
   group-of <path>       (служебная) какая группа у приложения — для скрипта launch
+  update <папка> <файл> (root) поставить скачанное окном обновление (подпись проверяется заново)
 """
 import grp
 import ipaddress
@@ -788,6 +789,10 @@ def main():
         myip()
     elif cmd == "group-of" and len(a) == 2:
         group_of(a[1])
+    elif cmd == "update" and len(a) == 3:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import selfupdate
+        selfupdate.run(a[1], a[2])
     else:
         die(__doc__)
 

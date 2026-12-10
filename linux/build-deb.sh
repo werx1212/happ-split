@@ -10,9 +10,10 @@ install -d "$L" "$ROOT/DEBIAN" "$ROOT/usr/lib/systemd/system" "$ROOT/usr/share/a
     "$ROOT/usr/share/polkit-1/actions" "$ROOT/etc/xdg/autostart" "$ROOT/etc/NetworkManager/dispatcher.d" \
     "$ROOT/usr/share/doc/happsplit"
 install -m 755 helper.py launch gui.py tray.py tray_gtk.py notice.py happsplitd.py happsplit-helper happsplit-helper-keep "$L/"
-install -m 644 common.py qt_backend.py gui_gtk.py "$L/"
+install -m 644 common.py qt_backend.py gui_gtk.py selfupdate.py "$L/"
 install -d "$L/happsplit_ui"
 install -m 644 ../ui/happsplit_ui/*.py "$L/happsplit_ui/"
+printf 'VERSION = "%s"\n' "$VER" > "$L/happsplit_ui/version.py"
 install -m 644 happsplit.service happsplit.timer happsplit-boot.service happsplitd.service "$ROOT/usr/lib/systemd/system/"
 install -d "$ROOT/usr/lib/systemd/user"
 install -m 644 happsplitdirect.slice happsplitforce.slice happsplitonly.slice happsplitautoks.slice "$ROOT/usr/lib/systemd/user/"
