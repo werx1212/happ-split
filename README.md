@@ -8,10 +8,11 @@
 | Linux (Debian, Ubuntu, Kali и др.) | маршрут по приложениям, kill switch, хосты и поддомены напрямую, DNS через VPN, трей | [linux/](linux/README.md) |
 | Windows 10/11 | kill switch, хосты напрямую; с драйвером WinDivert — маршрут по приложениям | [windows/](windows/README.md) |
 | macOS 12+ | маршрут по приложениям, kill switch, хосты напрямую, DNS через VPN (Happ в режиме прокси; без подписи Apple — [ограничения](macos/README.md#ограничения)) | [macos/](macos/README.md) |
+| Android 8+ | спутник для Happ: сайты напрямую одной кнопкой (и QR), проверка обхода и сайтов, блокировка рекламы, уведомление при падении VPN, трафик по приложениям | [android/](android/README.md) |
 
 Готовые сборки — на странице [Releases](https://github.com/werx1212/happ-split/releases):
 `.deb` для Debian/Ubuntu/Kali, архив для любого Linux, `HappSplit-Lite.exe` и `HappSplit-Full.exe`
-для Windows ([чем отличаются](windows/README.md#какую-версию-выбрать)), `.dmg` для Mac.
+для Windows ([чем отличаются](windows/README.md#какую-версию-выбрать)), `.dmg` для Mac, `HappSplit-Android-*.apk` для Android.
 
 Окно одинаковое на Linux, Windows и macOS (Qt):
 - карточка состояния VPN, главный переключатель и «Проверить IP» с флагами стран;

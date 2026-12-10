@@ -81,6 +81,42 @@ jobs:
             windows/dist/HappSplit-Lite.exe
             windows/dist/HappSplit-Full.exe
 
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Ключ подписи
+        env:
+          KEYSTORE_B64: ${{ secrets.SPLITVPN_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "SPLITVPN_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          else
+            # постоянного ключа нет — подписываем временным (обновлять поверх прошлой версии не получится)
+            mkdir -p ~/.android
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey \
+              -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Сборка APK
+        working-directory: android
+        env:
+          SPLITVPN_KEYSTORE_PASSWORD: ${{ secrets.SPLITVPN_KEYSTORE_PASSWORD }}
+          SPLITVPN_KEY_ALIAS: ${{ secrets.SPLITVPN_KEY_ALIAS }}
+          SPLITVPN_KEY_PASSWORD: ${{ secrets.SPLITVPN_KEY_PASSWORD }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF" == refs/tags/v* ]] || VER="0.0.${GITHUB_RUN_NUMBER}"
+          ./gradlew --no-daemon assembleRelease -PversionName="$VER" -PversionCode="${GITHUB_RUN_NUMBER}"
+          mkdir -p dist && cp app/build/outputs/apk/release/app-release.apk "dist/HappSplit-Android-$VER.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: android/dist/*.apk
+
   macos:
     strategy:
       fail-fast: false
@@ -119,7 +155,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

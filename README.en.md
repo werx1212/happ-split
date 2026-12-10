@@ -8,6 +8,7 @@ sites go through the VPN and which go direct, plus a per-app kill switch.
 | Linux (Debian, Ubuntu, Kali…) | per-app routing, kill switch, “VPN only” apps, direct hosts and subdomains, DNS via VPN, tray | [linux/](linux/README.md) |
 | Windows 10/11 | kill switch, “VPN only” apps, direct hosts; with the WinDivert driver — per-app routing | [windows/](windows/README.md) |
 | macOS 12+ | per-app routing, kill switch, direct hosts, DNS via VPN (Happ in proxy mode; not signed by Apple — see [limitations](macos/README.md#ограничения)) | [macos/](macos/README.md) |
+| Android 8+ | companion for Happ: direct sites in one tap (or QR), bypass and site checks, ad blocking, VPN-drop alerts, per-app traffic | [android/](android/README.md) |
 
 Downloads are on the [Releases](https://github.com/werx1212/happ-split/releases) page: a `.deb` for
 Debian/Ubuntu/Kali, an archive for any Linux, `HappSplit-Lite.exe` and `HappSplit-Full.exe` for Windows.
