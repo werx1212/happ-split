@@ -85,6 +85,17 @@ class HelperTest(unittest.TestCase):
         self.assertIn("socket cgroupv2 level 4 @cg_vpndirect_4 meta mark set 0x100 accept", s)
         self.assertIn('socket cgroupv2 level 5 @cg_vpnautoks_5 counter name "ks_blocked" drop', s)
 
+    def test_vpn_hosts(self):
+        cfg = h.validate({"mode": "direct", "hosts": ["1.2.3.4"], "vpn_hosts": ["*.YouTube.com", "1.2.3.4", "5.6.7.0/24"]})
+        self.assertEqual(cfg["vpn_hosts"], ["*.youtube.com", "5.6.7.0/24"])  # 1.2.3.4 уже «напрямую»
+        s = h.render(cfg, "wlan0", {"1.2.3.4/32"}, {"5.6.7.0/24"})
+        self.assertIn("elements = { 5.6.7.0/24 }", s)
+        lines = [x.strip() for x in s.splitlines()]
+        vpn = lines.index("ip daddr @vpn_hosts accept")
+        self.assertLess(lines.index("ip daddr @dyn_hosts meta mark set 0x100 accept"), vpn)  # «напрямую» важнее
+        self.assertLess(vpn, lines.index("socket cgroupv2 level 4 @cg_vpndirect_4 meta mark set 0x100 accept"))
+        self.assertLess(vpn, lines.index("meta mark set 0x100"))  # и важнее режима «всё напрямую»
+
     def test_require_vpn_config(self):
         cfg = h.validate({"apps": [{"path": "/usr/bin/x", "route": "direct", "require_vpn": True}]})
         a = cfg["apps"][0]

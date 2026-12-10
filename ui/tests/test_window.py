@@ -32,7 +32,7 @@ class Fake(Backend):
 
     def validate(self, cfg):
         out = {"enabled": cfg.get("enabled", True), "mode": cfg.get("mode", "vpn"), "dns_vpn": cfg.get("dns_vpn", True),
-               "apps": [], "hosts": list(cfg.get("hosts", []))}
+               "apps": [], "hosts": list(cfg.get("hosts", [])), "vpn_hosts": list(cfg.get("vpn_hosts", []))}
         for a in cfg.get("apps", []):
             a = dict({"route": "default", "killswitch": False, "require_vpn": False}, **a)
             if a["require_vpn"]:
@@ -84,6 +84,25 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(w.is_dirty())
         self.assertTrue(self.be.applied["apps"][0]["require_vpn"])
         self.assertTrue(w.foot_lbl.text().startswith("Применено"))
+
+    def test_vpn_hosts(self):
+        w = self.w
+        w.host_route.setCurrentIndex(1)
+        w.host_in.setText("youtube.com")
+        w.add_host()
+        self.assertEqual(w.cfg["vpn_hosts"], ["youtube.com"])
+        w.host_route.setCurrentIndex(0)
+        w.host_in.setText("youtube.com")
+        w.add_host()  # тот же сайт «напрямую» — переносится, а не дублируется
+        self.assertEqual((w.cfg["hosts"][-1], w.cfg["vpn_hosts"]), ("youtube.com", []))
+        w.hosts_list.item(w.hosts_list.count() - 1).setSelected(True)
+        w.switch_hosts()
+        self.assertEqual(w.cfg["vpn_hosts"], ["youtube.com"])
+        self.assertIn("(2)", w.tabs.tabText(1))
+        w.hosts_list.clearSelection()
+        w.hosts_list.item(1).setSelected(True)
+        w.remove_host()
+        self.assertEqual(w.cfg["vpn_hosts"], [])
 
     def test_hosts_mode_search_compact(self):
         w = self.w

@@ -18,7 +18,7 @@ LAUNCHER = os.path.join(PROGRAM_DIR, "HappSplit-Launch.exe")
 
 ROUTES = ("default", "direct", "vpn")
 MODES = ("vpn", "direct")
-DEFAULT_CFG = {"enabled": True, "mode": "vpn", "driver": False, "tun": "", "apps": [], "hosts": []}
+DEFAULT_CFG = {"enabled": True, "mode": "vpn", "driver": False, "tun": "", "apps": [], "hosts": [], "vpn_hosts": []}
 
 LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 # C:\...\app.exe или \\server\share\app.exe; без кавычек и управляющих символов
@@ -89,6 +89,13 @@ def validate(cfg):
         if h not in hosts:
             hosts.append(h)
     out["hosts"] = hosts
+    # сайты «через VPN» — для любых программ, даже идущих напрямую (адрес в обоих списках — напрямую)
+    vpn_hosts = []
+    for h in cfg.get("vpn_hosts", []):
+        h = clean_host(h)
+        if h not in vpn_hosts and h not in hosts:
+            vpn_hosts.append(h)
+    out["vpn_hosts"] = vpn_hosts
     return out
 
 

@@ -82,6 +82,10 @@ def build(cfg, happ_up, socks_port=None, clash_port=9095, secret="", log_path=No
     ]
     for m in host_match(cfg["hosts"]):
         rules.append(_rule(m, "direct"))
+    # сайты «через VPN» важнее правил программ; без Happ — как обычно (по программе и режиму)
+    if happ_up:
+        for m in host_match(cfg.get("vpn_hosts", [])):
+            rules.append(_rule(m, "vpn"))
     # программы: сначала с kill switch (их правило строже), потом остальные
     for app in sorted(cfg["apps"], key=lambda a: not a["killswitch"]):
         rules.append(_rule(app_match(app["path"]), app_outbound(app, mode, happ_up)))
@@ -89,6 +93,9 @@ def build(cfg, happ_up, socks_port=None, clash_port=9095, secret="", log_path=No
     final = "vpn" if (mode == "vpn" and happ_up) else "direct"
     use_vpn_dns = cfg.get("dns_vpn", True) and happ_up
     dns_rules = [dict(m, action="route", server="dns-direct") for m in host_match(cfg["hosts"]) if "ip_cidr" not in m]
+    if happ_up:
+        dns_rules += [dict(m, action="route", server="dns-vpn")
+                      for m in host_match(cfg.get("vpn_hosts", [])) if "ip_cidr" not in m]
     for app in cfg["apps"]:
         if app_outbound(app, mode, happ_up) == "direct":
             dns_rules.append(dict(app_match(app["path"]), action="route", server="dns-direct"))

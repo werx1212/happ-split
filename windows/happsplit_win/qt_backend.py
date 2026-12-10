@@ -38,6 +38,7 @@ class WindowsBackend(Backend):
     platform = "windows"
     can_direct_apps = HAS_DRIVER
     can_driver = HAS_DRIVER
+    can_vpn_hosts = HAS_DRIVER  # без драйвера напрямую ничего не идёт — «через VPN» и так всё
     can_profiles = True
     exe_filter = "Программы (*.exe)"
 

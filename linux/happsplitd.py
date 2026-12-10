@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """happsplitd — фоновая служба Happ Split (root).
 
-1. Слушает DNS-ответы (UDP, порт 53) и, если спрашивали домен из «Хостов напрямую»,
-   сразу добавляет его IP в nft-набор dyn_hosts на время TTL. Так работают поддомены
+1. Слушает DNS-ответы (UDP, порт 53) и, если спрашивали домен из «Хостов напрямую»
+   (или из «Сайтов через VPN»), сразу добавляет его IP в nft-набор dyn_hosts (dyn_vpn_hosts)
+   на время TTL. Так работают поддомены
    (*.example.com) и сервисы, у которых IP часто меняются.
    Браузеры со своим DNS-over-HTTPS эти ответы не показывают — для них остаётся
    обычное переразрешение раз в 2 минуты.
@@ -111,6 +112,7 @@ class Matcher:
     def __init__(self):
         self.mtime = None
         self.exact, self.suffix, self.enabled = set(), set(), False
+        self.vpn_exact, self.vpn_suffix = set(), set()
         self.tun = "happ-xray"
 
     def reload(self):
@@ -127,21 +129,35 @@ class Matcher:
             return
         self.enabled = cfg["enabled"]
         self.tun = cfg["tun"]
-        self.exact = {x for x in cfg["hosts"] if not x.startswith("*.") and not x[0].isdigit()}
-        self.suffix = {x[2:] for x in cfg["hosts"] if x.startswith("*.")}
+        self.exact, self.suffix = self._split(cfg["hosts"])
+        self.vpn_exact, self.vpn_suffix = self._split(cfg.get("vpn_hosts", []))
 
-    def match(self, name):
-        if not self.enabled:
-            return False
-        if name in self.exact or name in self.suffix:
+    @staticmethod
+    def _split(hosts):
+        return ({x for x in hosts if not x.startswith("*.") and not x[0].isdigit()},
+                {x[2:] for x in hosts if x.startswith("*.")})
+
+    @staticmethod
+    def _hit(name, exact, suffix):
+        if name in exact or name in suffix:
             return True
         parts = name.split(".")
-        return any(".".join(parts[i:]) in self.suffix for i in range(1, len(parts) - 1))
+        return any(".".join(parts[i:]) in suffix for i in range(1, len(parts) - 1))
+
+    def match(self, name):
+        """-> набор nft для IP этого имени (dyn_hosts / dyn_vpn_hosts) или None. «Напрямую» важнее."""
+        if not self.enabled:
+            return None
+        if self._hit(name, self.exact, self.suffix):
+            return "dyn_hosts"
+        if self._hit(name, self.vpn_exact, self.vpn_suffix):
+            return "dyn_vpn_hosts"
+        return None
 
 
-def nft_add(items):
+def nft_add(items, set_name="dyn_hosts"):
     elems = ", ".join(f"{ip} timeout {ttl}s" for ip, ttl in items)
-    subprocess.run(["nft", "add element ip happsplit dyn_hosts { " + elems + " }"],
+    subprocess.run(["nft", f"add element ip happsplit {set_name} {{ " + elems + " }"],
                    capture_output=True, text=True)
 
 
@@ -254,16 +270,17 @@ def main():
             res = parse_dns(payload)
         except (ValueError, struct.error):
             continue
-        if not res or not res[1] or not m.match(res[0]):
+        target = m.match(res[0]) if res and res[1] else None
+        if not target:
             continue
         items = []
         for ip, ttl in res[1]:
             ttl = max(MIN_TTL, min(ttl, MAX_TTL))
-            if seen.get(ip, 0) < now + 60:  # не дёргаем nft на каждый одинаковый ответ
-                seen[ip] = now + ttl
+            if seen.get((target, ip), 0) < now + 60:  # не дёргаем nft на каждый одинаковый ответ
+                seen[(target, ip)] = now + ttl
                 items.append((ip, ttl))
         if items:
-            nft_add(items)
+            nft_add(items, target)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import os
 import threading
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
                                QTabWidget, QVBoxLayout, QWidget, QCheckBox)
@@ -540,12 +541,15 @@ class MainWindow(QWidget):
         boxes = []
         for p in presets.PRESETS:
             found = presets.match_apps(p, installed)
+            vpn_hosts = p.get("vpn_hosts", []) if self.backend.can_vpn_hosts else []
             if p["apps"] and not found and not p["hosts"]:
                 details = t("подходящих программ не найдено")
             else:
                 parts = []
                 if p["hosts"]:
                     parts.append(t("сайтов: {n}", n=len(p["hosts"])))
+                if vpn_hosts:
+                    parts.append(t("сайтов через VPN: {n}", n=len(vpn_hosts)))
                 if found:
                     parts.append(t("программ найдено: {names}", names=", ".join(sorted({f[0] for f in found}))))
                 elif p["apps"]:
@@ -554,8 +558,9 @@ class MainWindow(QWidget):
             needs_direct = any(r["route"] == "direct" for r in p["apps"])
             cb = QCheckBox(presets.text(p["title"], i18n.LANG))
             cb.setStyleSheet("font-weight: 600;")
-            usable = bool(p["hosts"]) or bool(found)
-            if needs_direct and not self.backend.can_direct_apps and not p["hosts"]:
+            usable = bool(p["hosts"]) or bool(vpn_hosts) or bool(found)
+            if (needs_direct and not self.backend.can_direct_apps and not p["hosts"]) or \
+                    (p.get("vpn_hosts") and not self.backend.can_vpn_hosts):
                 usable = False
                 details = t("Нужна версия с драйвером (HappSplit-Full.exe)")
             cb.setEnabled(usable)
@@ -567,7 +572,7 @@ class MainWindow(QWidget):
             cl.addWidget(W.label(presets.text(p["desc"], i18n.LANG), "muted", wrap=True))
             cl.addWidget(W.label(details, "faint", wrap=True))
             lay.addWidget(c)
-            boxes.append((cb, p, found))
+            boxes.append((cb, p, found, vpn_hosts))
         ok = W.button(t("Добавить выбранное"), "primary")
         cancel = W.button(t("Отмена"))
         ok.clicked.connect(dlg.accept)
@@ -576,12 +581,15 @@ class MainWindow(QWidget):
         if not dlg.exec():
             return
         added_key = None
-        for cb, p, found in boxes:
+        for cb, p, found, vpn_hosts in boxes:
             if not cb.isChecked():
                 continue
             for h in p["hosts"]:
                 if h not in self.cfg["hosts"]:
                     self.cfg["hosts"].append(h)
+            for h in vpn_hosts:
+                if h not in self.cfg["hosts"] and h not in self.cfg.setdefault("vpn_hosts", []):
+                    self.cfg["vpn_hosts"].append(h)
             for name, key, rule in found:
                 if self.add_app(name, key, rule["route"], rule.get("killswitch"), refill=False):
                     added_key = key
@@ -595,31 +603,52 @@ class MainWindow(QWidget):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 10, 0, 0)
         lay.setSpacing(8)
-        lay.addWidget(W.label(t("Адреса, к которым любая программа ходит напрямую, мимо VPN. Например, ваш SSH-сервер "
-                                "или сайт, который не открывается через VPN. *.example.com — сайт вместе со всеми "
-                                "поддоменами."), "muted", wrap=True))
+        lay.addWidget(W.label(t("Сайты и адреса с особым маршрутом — для любых программ, сильнее правил программ. "
+                                "«Напрямую» — мимо VPN (банки, ваш SSH-сервер). «Через VPN» — через VPN, даже если "
+                                "программа или режим идут напрямую: например, браузер напрямую, а нужные сайты через "
+                                "VPN. *.example.com — сайт вместе со всеми поддоменами."), "muted", wrap=True))
         self.host_in = QLineEdit()
         self.host_in.setPlaceholderText(t("example.com, *.example.com, 1.2.3.4 или 1.2.3.0/24"))
         self.host_in.returnPressed.connect(self.add_host)
+        self.host_route = QComboBox()
+        self.host_route.addItem(t("Напрямую"), "hosts")
+        self.host_route.addItem(t("Через VPN"), "vpn_hosts")
+        if not self.backend.can_vpn_hosts:
+            self.host_route.model().item(1).setEnabled(False)
+            self.host_route.setItemData(1, t("Нужна версия с драйвером (HappSplit-Full.exe)"), Qt.ToolTipRole)
         add = W.button(t("Добавить"), "primary")
         add.clicked.connect(self.add_host)
         row = QHBoxLayout()
         row.addWidget(self.host_in, 1)
+        row.addWidget(self.host_route)
         row.addWidget(add)
         lay.addLayout(row)
         self.hosts_list = QListWidget()
         self.hosts_list.setSelectionMode(QListWidget.ExtendedSelection)
+        self.hosts_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.hosts_list.customContextMenuRequested.connect(self.host_menu)
         lay.addWidget(self.hosts_list, 1)
+        self.host_switch = W.button(t("Поменять маршрут"), None, t("Напрямую ⇄ Через VPN для выбранных"))
+        self.host_switch.clicked.connect(self.switch_hosts)
+        self.host_switch.setVisible(self.backend.can_vpn_hosts)
         rm = W.button(t("Убрать выбранное"))
         rm.clicked.connect(self.remove_host)
-        lay.addWidget(W.hbox(None, rm))
+        lay.addWidget(W.hbox(None, self.host_switch, rm))
         return page
+
+    HOST_LISTS = (("hosts", "напрямую"), ("vpn_hosts", "через VPN"))
 
     def fill_hosts(self):
         self.hosts_list.clear()
-        for h in self.cfg["hosts"]:
-            self.hosts_list.addItem(h)
-        self.tabs.setTabText(1, t("Сайты и IP напрямую ({n})", n=len(self.cfg["hosts"])))
+        for key, word in self.HOST_LISTS:
+            for h in self.cfg.get(key, []):
+                it = QListWidgetItem(f"{h}   ·   {t(word)}")
+                it.setData(Qt.UserRole, (key, h))
+                if key == "vpn_hosts":
+                    it.setForeground(QColor(W.COLORS.get("accent", "#2f6fed")))
+                self.hosts_list.addItem(it)
+        n = len(self.cfg["hosts"]) + len(self.cfg.get("vpn_hosts", []))
+        self.tabs.setTabText(1, t("Сайты и IP ({n})", n=n))
 
     def add_host(self):
         v = self.host_in.text().strip()
@@ -630,17 +659,44 @@ class MainWindow(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "Happ Split", str(e))
             return
-        if v not in self.cfg["hosts"]:
-            self.cfg["hosts"].append(v)
-            self.fill_hosts()
-            self.changed()
-        self.host_in.clear()
-
-    def remove_host(self):
-        for it in self.hosts_list.selectedItems():
-            self.cfg["hosts"].remove(it.text())
+        key = self.host_route.currentData() or "hosts"
+        other = "vpn_hosts" if key == "hosts" else "hosts"
+        lst = self.cfg.setdefault(key, [])
+        if v in self.cfg.get(other, []):
+            self.cfg[other].remove(v)  # был в другом списке — переносим
+        if v not in lst:
+            lst.append(v)
         self.fill_hosts()
         self.changed()
+        self.host_in.clear()
+
+    def selected_hosts(self):
+        return [it.data(Qt.UserRole) for it in self.hosts_list.selectedItems()]
+
+    def remove_host(self):
+        for key, h in self.selected_hosts():
+            if h in self.cfg.get(key, []):
+                self.cfg[key].remove(h)
+        self.fill_hosts()
+        self.changed()
+
+    def switch_hosts(self):
+        for key, h in self.selected_hosts():
+            other = "vpn_hosts" if key == "hosts" else "hosts"
+            if h in self.cfg.get(key, []):
+                self.cfg[key].remove(h)
+                self.cfg.setdefault(other, []).append(h)
+        self.fill_hosts()
+        self.changed()
+
+    def host_menu(self, pos):
+        if not self.hosts_list.selectedItems():
+            return
+        m = QMenu(self)
+        if self.backend.can_vpn_hosts:
+            m.addAction(t("Поменять маршрут"), self.switch_hosts)
+        m.addAction(t("Убрать"), self.remove_host)
+        m.exec(self.hosts_list.viewport().mapToGlobal(pos))
 
     # --- трафик и процессы ---
     def traffic_page(self):
