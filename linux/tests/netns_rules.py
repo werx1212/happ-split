@@ -40,11 +40,13 @@ for c in ["ip link set lo up", "ip addr add 127.0.0.53/8 dev lo",
     sh(c)
 
 h.uid = lambda name: os.geteuid()  # «резолвер» = этот процесс
-cfg = h.validate({"mode": "direct", "dns_vpn": True, "hosts": ["*.example.com", "10.9.0.0/16"]})
+cfg = h.validate({"mode": "direct", "dns_vpn": True, "hosts": ["*.example.com", "10.9.0.0/16"],
+                  "vpn_hosts": ["*.youtube.com", "5.6.7.0/24"]})
 h.save_json(h.CFG, cfg)
 wan, gw = h.detect_wan("happ-xray")
 assert (wan, gw) == ("wlan0", "192.168.1.254"), (wan, gw)
-script = h.render(cfg, wan, h.resolve_hosts(cfg["hosts"], offline=True))
+script = h.render(cfg, wan, h.resolve_hosts(cfg["hosts"], offline=True),
+                  h.resolve_hosts(cfg["vpn_hosts"], offline=True, cache_name="resolved_vpn.json"))
 h.nft_apply(script)
 h.nft_apply(script)
 h.routing_on(wan, gw)
@@ -56,7 +58,11 @@ sh("nft add chain inet t p '{ type filter hook postrouting priority 300; }'")
 for rule in ['oifname "happ-xray" ip daddr 1.1.1.1 udp dport 53 counter',
              'oifname "wlan0" ip daddr 8.8.8.8 udp dport 9 counter',
              'oifname "wlan0" ip daddr 93.184.1.1 udp dport 9 counter',
-             'oifname "happ-xray" ip daddr 93.184.1.1 udp dport 9 counter']:
+             'oifname "happ-xray" ip daddr 93.184.1.1 udp dport 9 counter',
+             # сайты «через VPN» в режиме «всё напрямую» -> в туннель
+             'oifname "happ-xray" ip daddr 5.6.7.8 udp dport 9 counter',
+             'oifname "happ-xray" ip daddr 9.9.9.9 udp dport 9 counter',
+             'oifname "wlan0" ip daddr 9.9.9.9 udp dport 9 counter']:
     sh(f"nft add rule inet t p {rule}")
 
 threading.Thread(target=d.main, daemon=True).start()
@@ -84,6 +90,13 @@ cl.bind(("127.0.0.1", 5555))
 srv.sendto(dns_response("www.example.com", "93.184.1.1"), ("127.0.0.1", 5555))
 time.sleep(1.5)
 assert "93.184.1.1" in sh("nft list set ip happsplit dyn_hosts"), "happsplitd не добавил IP"
+srv.sendto(dns_response("m.youtube.com", "9.9.9.9"), ("127.0.0.1", 5555))
+time.sleep(1.5)
+assert "9.9.9.9" in sh("nft list set ip happsplit dyn_vpn_hosts"), "happsplitd не добавил IP сайта через VPN"
+assert "9.9.9.9" not in sh("nft list set ip happsplit dyn_hosts")
+send("5.6.7.8", 9)
+send("9.9.9.9", 9)
+send("93.184.1.1", 9)
 
 out = sh("nft list chain inet t p")
 print(out)
@@ -96,6 +109,10 @@ def count(rule_part):
 
 assert count('"happ-xray" ip daddr 1.1.1.1') == 1, "DNS не ушёл в туннель"
 assert count('"wlan0" ip daddr 8.8.8.8') == 1, "«напрямую» не ушло в wlan0"
+assert count('"happ-xray" ip daddr 5.6.7.8') == 1, "подсеть «через VPN» не ушла в туннель"
+assert count('"happ-xray" ip daddr 9.9.9.9') == 1, "поддомен «через VPN» не ушёл в туннель"
+assert count('"wlan0" ip daddr 9.9.9.9') == 0
+assert count('"wlan0" ip daddr 93.184.1.1') == 1, "поддомен «напрямую» не ушёл в wlan0"
 time.sleep(5.5)
 assert os.path.exists(h.RUN + "/stats.json")
 

@@ -24,7 +24,8 @@ The same Qt window on Linux and Windows:
   and hints (“games are better direct — lower ping”).
 - **Presets**: banks & government sites direct, Russian services direct, games direct, messengers via VPN,
   torrents direct.
-- **Direct sites and IPs** (`example.com`, `*.example.com`, `1.2.3.4`, `1.2.3.0/24`).
+- **Sites and IPs direct or via VPN** (`example.com`, `*.example.com`, `1.2.3.4`, `1.2.3.0/24`). “Via VPN” beats
+  program rules: e.g. the browser direct but chosen sites via VPN (preset “Foreign services via VPN”).
 - **Traffic** chart for the last hour: via VPN vs direct.
 - Changes apply automatically. On Linux the password is asked every time unless
   *Settings → Remember password* is on (5 minutes).

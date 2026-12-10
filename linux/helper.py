@@ -238,10 +238,10 @@ def detect_wan(tun):
     return (best["dev"], best["gateway"]) if best else (None, None)
 
 
-def resolve_hosts(hosts, offline=False):
+def resolve_hosts(hosts, offline=False, cache_name="resolved.json"):
     """Список хостов -> множество элементов nft (IP/подсети). Домены разрешаются в IPv4."""
     root = os.geteuid() == 0
-    cache = load_json(STATE + "/resolved.json", {}) if root else {}
+    cache = load_json(STATE + "/" + cache_name, {}) if root else {}
     out, new_cache = set(), {}
     for h in hosts:
         if re.match(r"^[0-9./]+$", h):
@@ -258,7 +258,7 @@ def resolve_hosts(hosts, offline=False):
         new_cache[h] = ips
         out.update(ip + "/32" for ip in ips)
     if root and not offline:
-        save_json(STATE + "/resolved.json", new_cache)
+        save_json(STATE + "/" + cache_name, new_cache)
     return out
 
 
@@ -369,7 +369,7 @@ def _cg_match(cls):
 
 # ---------- генерация правил ----------
 
-def render(cfg, wan, hosts=()):
+def render(cfg, wan, hosts=(), vpn_hosts=()):
     g = {name: gid(name) for name in ALL_GROUPS}
     tun = cfg["tun"]
     res = uid(RESOLVER_USER) if cfg.get("dns_vpn") else None
@@ -385,6 +385,15 @@ def render(cfg, wan, hosts=()):
           "  set dyn_hosts {",
           "    type ipv4_addr; flags timeout;",
           "  }",
+          # сайты «через VPN»: важнее правил программ, но слабее «напрямую»
+          "  set vpn_hosts {",
+          "    type ipv4_addr; flags interval; auto-merge;"]
+    if vpn_hosts:
+        L.append("    elements = { " + ", ".join(sorted(vpn_hosts)) + " }")
+    L += ["  }",
+          "  set dyn_vpn_hosts {",
+          "    type ipv4_addr; flags timeout;",
+          "  }",
           "  chain route_out {",
           "    type route hook output priority mangle; policy accept;",
           '    oif "lo" accept',
@@ -398,6 +407,9 @@ def render(cfg, wan, hosts=()):
     # хосты напрямую — важнее всего, для любых приложений
     L.append(f"    ip daddr @direct_hosts meta mark set {MARK} accept")
     L.append(f"    ip daddr @dyn_hosts meta mark set {MARK} accept")
+    # сайты «через VPN» — в туннель для любых программ, даже «напрямую» и в режиме «всё напрямую»
+    L.append("    ip daddr @vpn_hosts accept")
+    L.append("    ip daddr @dyn_vpn_hosts accept")
     # приложения «Через VPN» (с kill switch и без) — никогда не в обход
     for cls in ("vpnforce", "vpnonly"):
         L += [f"    {m} accept" for m in _cg_match(cls)]
@@ -564,7 +576,8 @@ def refresh(offline=False):
         print("Правила выключены.")
         return
     wan, gw = detect_wan(cfg["tun"])
-    nft_apply(render(cfg, wan, resolve_hosts(cfg["hosts"], offline)))
+    nft_apply(render(cfg, wan, resolve_hosts(cfg["hosts"], offline),
+                     resolve_hosts(cfg["vpn_hosts"], offline, "resolved_vpn.json")))
     sync_cgroups(force=True)
     if wan:
         routing_on(wan, gw)
@@ -761,7 +774,7 @@ def main():
     elif cmd == "render":
         cfg = validate(load_json(a[1] if len(a) > 1 else CFG, DEFAULT_CFG))
         wan, _ = detect_wan(cfg["tun"])
-        print(render(cfg, wan or "WAN?", resolve_hosts(cfg["hosts"])))
+        print(render(cfg, wan or "WAN?", resolve_hosts(cfg["hosts"]), resolve_hosts(cfg["vpn_hosts"])))
     elif cmd == "status":
         status()
     elif cmd == "check-host" and len(a) == 2:
