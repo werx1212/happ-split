@@ -21,6 +21,7 @@ jobs:
       - name: Тесты окна (Qt)
         run: |
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q PySide6-Essentials
+          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libegl1 libxkbcommon0 libgl1 libfontconfig1 libdbus-1-3
           QT_QPA_PLATFORM=offscreen /tmp/venv/bin/python -m unittest discover -s ui/tests -v
       - name: Правила nft в изолированной сети
