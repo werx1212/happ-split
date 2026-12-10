@@ -21,6 +21,7 @@ class Fake(Backend):
     platform = "test"
     can_dns_vpn = True
     can_processes = True
+    can_socks_port = True
 
     def __init__(self):
         self.applied = None
@@ -123,7 +124,9 @@ class WindowTest(unittest.TestCase):
         for _ in range(len(window.STEPS) - 1):
             o.go(1)
         self.assertEqual(o.next.text(), "Понятно")
-        window.Settings(w)
+        st = window.Settings(w)
+        st.socks.setValue(1080)
+        self.assertEqual(w.cfg["socks_port"], 1080)
         for mode in ("light", "dark", "system"):
             window.theme.apply(APP, mode)
         window.Prefs.get = lambda self, k, d=None: {"onboarded": True, "lang": "en"}.get(k, d)
