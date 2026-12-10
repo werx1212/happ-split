@@ -23,6 +23,22 @@ PRESETS = [
         "apps": [{"match": r"yandex|яндекс|vk ?messenger|vkplay", "route": "direct"}],
     },
     {
+        "id": "foreign_vpn",
+        "title": {"ru": "Зарубежные сервисы через VPN", "en": "Foreign services via VPN"},
+        "desc": {"ru": "YouTube, ChatGPT, Instagram, X и другие — через VPN, даже если браузер или режим идут "
+                       "напрямую. Удобно с режимом «Всё напрямую».",
+                 "en": "YouTube, ChatGPT, Instagram, X and others via VPN even when the browser or mode is direct. "
+                       "Handy with “Everything direct”."},
+        "hosts": [],
+        "vpn_hosts": ["*.youtube.com", "*.googlevideo.com", "*.ytimg.com", "*.youtu.be", "*.ggpht.com",
+                      "*.openai.com", "*.chatgpt.com", "*.oaistatic.com", "*.oaiusercontent.com",
+                      "*.claude.ai", "*.anthropic.com", "*.instagram.com", "*.cdninstagram.com",
+                      "*.facebook.com", "*.fbcdn.net", "*.x.com", "*.twitter.com", "*.twimg.com",
+                      "*.discord.com", "*.discord.gg", "*.discordapp.com", "*.discordapp.net",
+                      "*.linkedin.com", "*.medium.com", "*.soundcloud.com"],
+        "apps": [],
+    },
+    {
         "id": "games",
         "title": {"ru": "Игры напрямую", "en": "Games direct"},
         "desc": {"ru": "Напрямую меньше пинг, и античиты не ругаются на VPN.",

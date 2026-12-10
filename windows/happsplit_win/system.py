@@ -90,6 +90,16 @@ def sync(cfg, resolve=True):
         for ips in state["resolved"].values():
             nets.update(ip + "/32" for ip in ips)
 
+    # сайты «через VPN»: маршрут по умолчанию и так туннель, их адреса нужны драйверу, чтобы не уводить
+    # такие соединения напрямую у программ «напрямую»
+    if resolve or "vpn_resolved" not in state:
+        vpn_nets, state["vpn_resolved"] = resolve_hosts(cfg.get("vpn_hosts", []), state.get("vpn_resolved", {}))
+    else:
+        vpn_nets, _ = resolve_hosts([h for h in cfg.get("vpn_hosts", []) if re.match(r"^[0-9./]+$", h)], {})
+        for ips in state["vpn_resolved"].values():
+            vpn_nets.update(ip + "/32" for ip in ips)
+    state["vpn_nets"] = sorted(vpn_nets)
+
     # маршруты «хостов напрямую»
     want = P.wanted_routes(cfg, nets, net["phys"])
     have = {k: tuple(v) for k, v in state.get("routes", {}).items()}

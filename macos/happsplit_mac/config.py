@@ -26,7 +26,7 @@ SOCKET = "/var/run/happsplit.sock"
 ROUTES = ("default", "direct", "vpn")
 MODES = ("vpn", "direct")
 DEFAULT_CFG = {"enabled": True, "mode": "vpn", "dns_vpn": True, "socks_host": "127.0.0.1", "socks_port": 0,
-               "apps": [], "hosts": []}
+               "apps": [], "hosts": [], "vpn_hosts": []}
 
 LABEL_RE = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 # абсолютный путь без управляющих символов, кавычек и «..»
@@ -123,6 +123,13 @@ def validate(cfg):
         if h not in hosts:
             hosts.append(h)
     out["hosts"] = hosts
+    # сайты «через VPN» — для любых программ, даже идущих напрямую (адрес в обоих списках — напрямую)
+    vpn_hosts = []
+    for h in cfg.get("vpn_hosts", []):
+        h = clean_host(h)
+        if h not in vpn_hosts and h not in hosts:
+            vpn_hosts.append(h)
+    out["vpn_hosts"] = vpn_hosts
     return out
 
 

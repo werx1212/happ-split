@@ -101,6 +101,21 @@ class Router:
         self.net = None
         self.owners = None
         self.last_expire = 0
+        self.vpn_nets = []
+
+    def load_vpn_nets(self):
+        """Адреса сайтов «через VPN» (их разрешает фоновая служба в sync)."""
+        nets = []
+        for n in C.load_json(C.STATE, {}).get("vpn_nets", []):
+            try:
+                nets.append(ipaddress.ip_network(n, strict=False))
+            except ValueError:
+                pass
+        self.vpn_nets = nets
+
+    def in_vpn_hosts(self, ip):
+        a = ipaddress.ip_address(ip)
+        return any(a in n for n in self.vpn_nets)
 
     # --- управление ---
     def start(self, cfg):
@@ -108,6 +123,7 @@ class Router:
         from . import system as S
         self.owners = Owners()
         self.cfg, self.net = cfg, S.get_network(cfg)
+        self.load_vpn_nets()
         self._open()
 
     def update(self, cfg):
@@ -115,6 +131,7 @@ class Router:
         net = S.get_network(cfg)
         changed = (net["tun"], net["phys"]) != (self.net["tun"], self.net["phys"])
         self.cfg = cfg
+        self.load_vpn_nets()
         if changed:
             self.stop()
             self.net = net
@@ -196,7 +213,8 @@ class Router:
                 h.send(pkt)  # соединение открыто до запуска — не трогаем
                 return
             self.owners.forget(proto, pkt.src_port)
-            direct = self.wants_direct(self.owners.path_of(proto, pkt.src_port))
+            direct = self.wants_direct(self.owners.path_of(proto, pkt.src_port)) and \
+                not self.in_vpn_hosts(pkt.dst_addr)
             flow = [direct, now]
             with self.lock:
                 self.flows[key] = flow

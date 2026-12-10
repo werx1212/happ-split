@@ -21,6 +21,7 @@ from happsplit_mac import helperd as H  # noqa: E402
 from happsplit_mac import singbox as B  # noqa: E402
 
 CFG = {"mode": "vpn", "hosts": ["*.ru", "sber.ru", "10.0.0.0/8", "2a00::/16", "*.example.com"],
+       "vpn_hosts": ["*.youtube.com", "chatgpt.com", "sber.ru", "1.2.3.0/24"],
        "apps": [{"path": "/Applications/Telegram.app", "route": "direct"},
                 {"path": "/Applications/Google Chrome.app/", "route": "vpn", "killswitch": True},
                 {"path": "/usr/local/bin/curl"},
@@ -100,6 +101,19 @@ class SingboxTest(unittest.TestCase):
         self.assertIn({"domain_suffix": ["ru", "example.com"], "action": "route", "outbound": "direct"}, r)
         self.assertIn({"domain": ["sber.ru"], "action": "route", "outbound": "direct"}, r)
         self.assertIn({"ip_cidr": ["10.0.0.0/8", "2a00::/16"], "action": "route", "outbound": "direct"}, r)
+
+    def test_vpn_hosts(self):
+        self.assertEqual(self.cfg["vpn_hosts"], ["*.youtube.com", "chatgpt.com", "1.2.3.0/24"])  # sber.ru — напрямую
+        cfg = dict(self.cfg, mode="direct")
+        r = B.build(cfg, True, socks_port=1)["route"]["rules"]
+        yt = r.index({"domain_suffix": ["youtube.com"], "action": "route", "outbound": "vpn"})
+        self.assertIn({"ip_cidr": ["1.2.3.0/24"], "action": "route", "outbound": "vpn"}, r)
+        tg = r.index(rules_for({"route": {"rules": r}}, "process_path_regex", r"^/Applications/Telegram\.app/")[0])
+        self.assertLess(yt, tg)  # сайт через VPN важнее программы «напрямую»
+        dns = B.build(cfg, True, socks_port=1)["dns"]["rules"]
+        self.assertIn({"domain": ["chatgpt.com"], "action": "route", "server": "dns-vpn"}, dns)
+        down = B.build(cfg, False)["route"]["rules"]
+        self.assertFalse([x for x in down if x.get("outbound") == "vpn"])  # без Happ не в отказ
 
     def test_re2_escape(self):
         self.assertEqual(B.re2_escape("/A (1).app"), r"/A \(1\)\.app")

@@ -137,12 +137,7 @@ EN = {
     # подсказки
     "Сделать так": "Apply",
     # сайты
-    "Сайты и IP напрямую ({n})": "Direct sites and IPs ({n})",
     "ярлык ": "shortcut ",
-    "Адреса, к которым любая программа ходит напрямую, мимо VPN. Например, ваш SSH-сервер или сайт, который "
-    "не открывается через VPN. *.example.com — сайт вместе со всеми поддоменами.":
-        "Addresses every app reaches directly, bypassing the VPN — e.g. your SSH server or a site that doesn't "
-        "work via VPN. *.example.com means the site with all subdomains.",
     "example.com, *.example.com, 1.2.3.4 или 1.2.3.0/24": "example.com, *.example.com, 1.2.3.4 or 1.2.3.0/24",
     "Убрать выбранное": "Remove selected",
     # процессы и трафик
@@ -256,5 +251,15 @@ EN = {
     "Включаю…": "Turning on…", "Выключаю…": "Turning off…",
     "Данные копятся с момента запуска службы Happ Split и хранятся только за последний час.":
         "Data is collected since the Happ Split service started and kept for the last hour only.",
+    # сайты через VPN
+    "Сайты и адреса с особым маршрутом — для любых программ, сильнее правил программ. «Напрямую» — мимо VPN "
+    "(банки, ваш SSH-сервер). «Через VPN» — через VPN, даже если программа или режим идут напрямую: например, "
+    "браузер напрямую, а нужные сайты через VPN. *.example.com — сайт вместе со всеми поддоменами.":
+        "Sites and addresses with their own route, for any program and stronger than program rules. "
+        "“Direct” bypasses the VPN (banks, your SSH server). “Via VPN” goes through the VPN even when the program "
+        "or mode is direct: e.g. the browser direct but chosen sites via VPN. *.example.com includes all subdomains.",
+    "Сайты и IP ({n})": "Sites & IPs ({n})", "напрямую": "direct", "через VPN": "via VPN",
+    "Поменять маршрут": "Switch route", "Напрямую ⇄ Через VPN для выбранных": "Direct ⇄ Via VPN for selected",
+    "Убрать": "Remove", "сайтов через VPN: {n}": "sites via VPN: {n}",
     "макс. ": "max ", "сейчас": "now", "−{m} мин": "−{m} min", "МБ/с": "MB/s", "КБ/с": "KB/s", "Б/с": "B/s",
 }

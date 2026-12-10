@@ -43,6 +43,17 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(C.needs_driver(c))
         self.assertFalse(C.needs_driver(cfg()))
 
+    def test_vpn_hosts(self):
+        c = cfg(vpn_hosts=["*.YouTube.com", "1.2.3.4", "1.2.3.4"])
+        self.assertEqual(c["vpn_hosts"], ["*.youtube.com"])  # 1.2.3.4 уже «напрямую»
+        from unittest import mock
+        from happsplit_win import divert
+        r = divert.Router()
+        with mock.patch.object(C, "load_json", return_value={"vpn_nets": ["5.6.7.0/24", "bad"]}):
+            r.load_vpn_nets()
+        self.assertTrue(r.in_vpn_hosts("5.6.7.8"))
+        self.assertFalse(r.in_vpn_hosts("8.8.8.8"))
+
 
 class PlanTest(unittest.TestCase):
     def test_complement(self):

@@ -72,7 +72,7 @@ DENY_RE = re.compile(r"^(python|perl|ruby|php|lua|node|bash|sh)[0-9.]*$")
 DENY_DIRS = ("/usr/sbin/", "/sbin/", "/etc/", "/boot/", "/usr/lib/systemd/", LIB + "/")
 
 DEFAULT_CFG = {"enabled": True, "mode": "vpn", "tun": "happ-xray", "dns_vpn": True,
-               "apps": [], "hosts": []}
+               "apps": [], "hosts": [], "vpn_hosts": []}
 
 # старый формат: category -> (route, killswitch)
 OLD_CATS = {"default": ("default", False), "direct": ("direct", False),
@@ -212,6 +212,13 @@ def validate(cfg):
         if h not in hosts:
             hosts.append(h)
     out["hosts"] = hosts
+    # сайты «через VPN» — для любых программ, даже идущих напрямую (адрес в обоих списках — напрямую)
+    vpn_hosts = []
+    for h in cfg.get("vpn_hosts", []):
+        h = clean_host(h)
+        if h not in vpn_hosts and h not in hosts:
+            vpn_hosts.append(h)
+    out["vpn_hosts"] = vpn_hosts
     return out
 
 

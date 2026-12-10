@@ -8,6 +8,7 @@ class Backend:
     platform = "?"
     # что умеет эта сборка
     can_direct_apps = True      # маршрут «Напрямую» для отдельных приложений
+    can_vpn_hosts = True        # сайты «Через VPN» (сильнее программ «напрямую»)
     can_dns_vpn = False         # галочка «DNS через VPN»
     can_driver = False          # галочка «Драйвер» (Windows Full)
     can_socks_port = False      # поле «Порт SOCKS Happ» (macOS)
