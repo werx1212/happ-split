@@ -6,7 +6,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
-from . import i18n, logo, single
+from . import i18n, logo, single, update_ui
 from .backend import Prefs
 from .i18n import t
 from .window import MainWindow, make_app, run_async
@@ -47,6 +47,12 @@ class Tray:
         self.prof_menu = self.menu.addMenu(t("Профиль"))
         self.menu.aboutToShow.connect(self.fill_profiles)
         self.menu.addAction(t("Проверить IP"), self.check_ip)
+        self.upd = update_ui.controller(backend)
+        self.upd_act = self.menu.addAction("", self.upd.install)
+        self.upd_act.setVisible(False)
+        self.upd.changed.connect(self.show_update)
+        self.upd.on_found.append(lambda rel: self.notify(t("Доступна версия {v}", v=rel["version"]),
+                                                         t("Откройте меню значка → «Обновить».")))
         self.menu.addSeparator()
         self.menu.addAction(t("Выход"), self.quit)
         self.icon.setContextMenu(self.menu)
@@ -79,6 +85,15 @@ class Tray:
         self.icon.hide()
         from PySide6.QtWidgets import QApplication
         QApplication.quit()
+
+    def show_update(self):
+        u = self.upd
+        self.upd_act.setVisible(bool(u.release))
+        self.upd_act.setEnabled(not u.busy)
+        if u.release:
+            self.upd_act.setText(u.summary() if u.busy else t("Обновить до {v}", v=u.release["version"]))
+        if u.error and u.release:
+            self.notify("Happ Split", u.error, True)
 
     def notify(self, title, text, bad=False):
         self.icon.showMessage(title, text, QSystemTrayIcon.Warning if bad else QSystemTrayIcon.Information, 8000)

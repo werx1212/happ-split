@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QF
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
                                QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
-from . import i18n, logo, presets, theme
+from . import i18n, logo, presets, theme, update_ui
 from . import widgets as W
 from .backend import Prefs
 from .i18n import t
@@ -270,6 +270,7 @@ class MainWindow(QWidget):
         bl.addWidget(self.banner_text)
         self.banner.hide()
         root.addWidget(self.banner)
+        root.addWidget(self.update_card())
         root.addWidget(self.mode_card())
         self.tabs = QTabWidget()
         self.tabs.addTab(self.apps_page(), "")
@@ -338,6 +339,32 @@ class MainWindow(QWidget):
         lay.addWidget(W.vbox(self.st_title, self.st_sub, self.st_ip, spacing=2), 1)
         lay.addWidget(right, 0, Qt.AlignTop)
         return self.st_card
+
+    def update_card(self):
+        """Плашка «Доступна версия …» с кнопкой «Обновить»."""
+        self.upd = update_ui.controller(self.backend)
+        self.upd_card = W.card()
+        self.upd_text = W.label("", wrap=True)
+        self.upd_notes = W.button(t("Что нового"), "flat")
+        self.upd_notes.clicked.connect(self.upd.open_page)
+        self.upd_btn = W.button(t("Обновить"), "primary")
+        self.upd_btn.clicked.connect(self.upd.install)
+        lay = QHBoxLayout(self.upd_card)
+        lay.setContentsMargins(14, 8, 10, 8)
+        lay.addWidget(self.upd_text, 1)
+        lay.addWidget(self.upd_notes)
+        lay.addWidget(self.upd_btn)
+        self.upd.changed.connect(self.show_update)
+        self.show_update()
+        return self.upd_card
+
+    def show_update(self):
+        u = self.upd
+        busy = u.busy in ("download", "install")
+        self.upd_card.setVisible(bool(u.release) or busy or (bool(u.error) and u.release is not None))
+        self.upd_text.setText(u.summary())
+        self.upd_btn.setEnabled(not busy)
+        self.upd_btn.setText(t("Обновить") if (u.release or {}).get("asset") else t("Скачать"))
 
     def mode_card(self):
         c = W.card()
@@ -974,6 +1001,24 @@ class Settings(QDialog):
                                                              "напрямую». Нагружает процессор при большом трафике."),
                                    self.drv))
 
+        if win.upd.enabled:
+            self.upd_check = W.Switch(bool(win.prefs.get("check_updates", True)))
+            self.upd_check.toggled.connect(lambda on: self.set_pref("check_updates", on))
+            lay.addWidget(self.row(t("Проверять обновления"),
+                                   t("Раз в 6 часов. Перед установкой проверяется подпись автора."), self.upd_check))
+            self.upd_auto = W.Switch(bool(win.prefs.get("auto_update", False)))
+            self.upd_auto.toggled.connect(lambda on: self.set_pref("auto_update", on))
+            lay.addWidget(self.row(t("Ставить обновления сами"),
+                                   t("Не ждать нажатия «Обновить».") + (" " + t("Пароль всё равно спросят.")
+                                                                         if be.can_remember_password else ""), self.upd_auto))
+            self.upd_state = W.label("", "muted", wrap=True)
+            now = W.button(t("Проверить сейчас"))
+            now.clicked.connect(lambda: win.upd.check(manual=True))
+            lay.addWidget(W.hbox(W.label(t("Версия {v}", v=update_ui.current_version()), "h2"), self.upd_state,
+                                 None, now))
+            win.upd.changed.connect(self.show_update)
+            self.show_update()
+
         lay.addWidget(W.label(t("Профили"), "h2"))
         lay.addWidget(W.label(t("Сохраните набор настроек, например «Дом» и «Работа», и переключайтесь между ними."),
                               "muted", wrap=True))
@@ -1002,6 +1047,15 @@ class Settings(QDialog):
 
     def row(self, title, text, control):
         return W.hbox(W.vbox(W.label(title, "h2"), W.label(text, "muted", wrap=True), spacing=2), control, spacing=16)
+
+    def set_pref(self, key, value):
+        self.win.prefs.set(key, value)
+
+    def show_update(self):
+        try:
+            self.upd_state.setText("· " + self.win.upd.summary())
+        except RuntimeError:  # окно настроек уже закрыто
+            pass
 
     def set_cfg(self, key, value):
         self.win.cfg[key] = value
