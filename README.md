@@ -20,7 +20,7 @@
 |---|---|---|
 | Arch, Manjaro (AUR) | `yay -S happsplit` | через pacman/yay |
 | Fedora | `sudo dnf install ./happsplit-*.noarch.rpm` (файл из Releases) | `dnf` с новым файлом |
-| Windows (winget) | `winget install werx1212.HappSplit` (версия с драйвером) | сама программа или `winget upgrade` |
+| Windows (winget) | `winget install werx1212.HappSplit` (с драйвером) или `werx1212.HappSplit.Lite` | сама программа или `winget upgrade` |
 | macOS (Homebrew) | `brew install --cask werx1212/tap/happ-split` | сама программа |
 
 Как собираются и публикуются пакеты — [packaging/](packaging/README.md).

@@ -301,5 +301,9 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          $dir = (Get-ChildItem manifests/winget/manifests/w/werx1212/HappSplit -Directory | Select-Object -First 1).FullName
-          ./wingetcreate.exe submit --token $env:WINGET_TOKEN $dir
+          $ver = "$env:GITHUB_REF_NAME".TrimStart("v")
+          # Full и Lite — два пакета, каждый своим PR
+          Get-ChildItem manifests/winget -Recurse -Directory | Where-Object Name -eq $ver | ForEach-Object {
+            ./wingetcreate.exe submit --token $env:WINGET_TOKEN $_.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }

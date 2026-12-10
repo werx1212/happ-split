@@ -17,7 +17,7 @@ for Windows, `.dmg` for Mac. Or with a package manager:
 ```
 yay -S happsplit                                # Arch (AUR); updates via pacman
 sudo dnf install ./happsplit-*.noarch.rpm       # Fedora, file from Releases
-winget install werx1212.HappSplit               # Windows, driver build
+winget install werx1212.HappSplit               # Windows, driver build (or werx1212.HappSplit.Lite)
 brew install --cask werx1212/tap/happ-split     # macOS
 ```
 

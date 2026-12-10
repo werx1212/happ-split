@@ -23,8 +23,9 @@ class ManifestTest(unittest.TestCase):
 
     def test_all(self):
         made, out = self.make({"happsplit-linux-1.4.0.tar.gz": A, "HappSplit-1.4.0-macos-arm64.dmg": B,
-                               "HappSplit-1.4.0-macos-amd64.dmg": C, "HappSplit-Full.exe": D})
-        self.assertEqual(made, ["aur", "homebrew", "winget"])
+                               "HappSplit-1.4.0-macos-amd64.dmg": C, "HappSplit-Full.exe": D,
+                               "HappSplit-Lite.exe": A})
+        self.assertEqual(made, ["aur", "homebrew", "werx1212.HappSplit", "werx1212.HappSplit.Lite"])
         pk = self.read(out, "aur", "PKGBUILD")
         self.assertIn("pkgver=1.4.0", pk)
         self.assertIn(f"sha256sums=('{A}')", pk)
@@ -37,6 +38,10 @@ class ManifestTest(unittest.TestCase):
                          "werx1212.HappSplit.installer.yaml")
         self.assertIn("InstallerSha256: " + D.upper(), inst)
         self.assertIn("/releases/download/v1.4.0/HappSplit-Full.exe", inst)
+        lite = self.read(out, "winget", "manifests", "w", "werx1212", "HappSplit", "Lite", "1.4.0",
+                         "werx1212.HappSplit.Lite.locale.en-US.yaml")
+        self.assertIn("PackageName: Happ Split Lite", lite)
+        self.assertIn("Moniker: happsplit-lite", lite)
 
     def test_partial_and_bad_version(self):
         made, out = self.make({"HappSplit-1.4.0-macos-arm64.dmg": B})

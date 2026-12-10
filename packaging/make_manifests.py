@@ -6,7 +6,7 @@
 dist — файлы релиза (нужен SHA256SUMS.txt), out — куда положить:
     aur/PKGBUILD, aur/.SRCINFO, aur/happsplit.install       — Arch User Repository (пакет happsplit)
     homebrew/Casks/happ-split.rb                             — свой tap werx1212/homebrew-tap
-    winget/manifests/w/werx1212/HappSplit/<версия>/*.yaml    — microsoft/winget-pkgs
+    winget/manifests/w/werx1212/HappSplit[/Lite]/<версия>/*.yaml — microsoft/winget-pkgs (Full и Lite)
 Ничего никуда не отправляет: это делают отдельные шаги CI, и только если заданы их секреты.
 """
 import os
@@ -18,8 +18,13 @@ URL = f"https://github.com/{REPO}"
 DL = URL + "/releases/download/v{ver}/{name}"
 MAINTAINER = "werx1212 <61749374+werx1212@users.noreply.github.com>"
 DESC_EN = "Split tunneling for the Happ VPN client: per-app and per-site routing, kill switch, tray icon"
-WINGET_ID = "werx1212.HappSplit"
-WINGET_EXE = "HappSplit-Full.exe"
+# пакет winget -> (файл релиза, команда, что это)
+WINGET = {
+    "werx1212.HappSplit": ("HappSplit-Full.exe", "happsplit",
+                           "Full build with the WinDivert driver: per-app direct routing, kill switch, sites."),
+    "werx1212.HappSplit.Lite": ("HappSplit-Lite.exe", "happsplit-lite",
+                                "Lite build without a driver: kill switch and direct sites only."),
+}
 WINGET_SCHEMA = "1.9.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -143,19 +148,20 @@ end
 
 # ---------- winget ----------
 
-def winget(ver, sha, date):
-    head = f"PackageIdentifier: {WINGET_ID}\nPackageVersion: {ver}\n"
+def winget(pid, ver, sha, date):
+    exe, command, build = WINGET[pid]
+    head = f"PackageIdentifier: {pid}\nPackageVersion: {ver}\n"
     schema = "# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}." + WINGET_SCHEMA + ".schema.json\n"
     version = (schema.format(kind="version") + head +
                f"DefaultLocale: en-US\nManifestType: version\nManifestVersion: {WINGET_SCHEMA}\n")
     installer = (schema.format(kind="installer") + head +
                  f"""InstallerType: portable
 Commands:
-- happsplit
+- {command}
 ReleaseDate: {date}
 Installers:
 - Architecture: x64
-  InstallerUrl: {DL.format(ver=ver, name=WINGET_EXE)}
+  InstallerUrl: {DL.format(ver=ver, name=exe)}
   InstallerSha256: {sha.upper()}
 ManifestType: installer
 ManifestVersion: {WINGET_SCHEMA}
@@ -165,7 +171,7 @@ ManifestVersion: {WINGET_SCHEMA}
 Publisher: werx1212
 PublisherUrl: https://github.com/werx1212
 PublisherSupportUrl: {URL}/issues
-PackageName: Happ Split
+PackageName: Happ Split{' Lite' if pid.endswith('.Lite') else ''}
 PackageUrl: {URL}
 License: GPL-3.0
 LicenseUrl: {URL}/blob/main/LICENSE
@@ -173,8 +179,9 @@ ShortDescription: {DESC_EN}
 Description: |-
   Happ Split works next to the Happ VPN client and decides which programs and sites go through the VPN
   and which go direct. Kill switch for chosen programs, presets, traffic chart, tray icon.
+  {build}
   Run it as administrator: it manages Windows Firewall rules and routes.
-Moniker: happsplit
+Moniker: {command}
 Tags:
 - vpn
 - split-tunneling
@@ -184,8 +191,7 @@ ReleaseNotesUrl: {URL}/releases/tag/v{ver}
 ManifestType: defaultLocale
 ManifestVersion: {WINGET_SCHEMA}
 """)
-    return {f"{WINGET_ID}.yaml": version, f"{WINGET_ID}.installer.yaml": installer,
-            f"{WINGET_ID}.locale.en-US.yaml": locale}
+    return {f"{pid}.yaml": version, f"{pid}.installer.yaml": installer, f"{pid}.locale.en-US.yaml": locale}
 
 
 def main(ver, dist, out, date=None):
@@ -205,11 +211,12 @@ def main(ver, dist, out, date=None):
     if arm or intel:
         write(os.path.join(out, "homebrew", "Casks", "happ-split.rb"), cask(ver, arm, intel))
         made.append("homebrew")
-    if WINGET_EXE in s:
-        d = os.path.join(out, "winget", "manifests", "w", *WINGET_ID.split("."), ver)
-        for name, text in winget(ver, s[WINGET_EXE], date).items():
-            write(os.path.join(d, name), text)
-        made.append("winget")
+    for pid, (exe, _, _) in WINGET.items():
+        if exe in s:
+            d = os.path.join(out, "winget", "manifests", "w", *pid.split("."), ver)
+            for name, text in winget(pid, ver, s[exe], date).items():
+                write(os.path.join(d, name), text)
+            made.append(pid)
     return made
 
 
