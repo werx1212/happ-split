@@ -102,6 +102,10 @@ def run(folder, name):
     if os.geteuid() != 0:
         print("Ошибка: нужны права root", file=sys.stderr)
         sys.exit(1)
+    if os.path.exists(os.path.join(LIB, "packaged")):
+        print("Ошибка: Happ Split установлен пакетом дистрибутива — обновите его через менеджер пакетов",
+              file=sys.stderr)
+        sys.exit(2)
     try:
         work, path, version = verify(folder, name)
     except (ValueError, OSError) as e:

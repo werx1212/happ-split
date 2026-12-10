@@ -3,12 +3,7 @@
 [ "$(id -u)" = 0 ] || { echo "Запустите через sudo"; exit 1; }
 systemctl disable --now happsplit.timer happsplit-boot.service happsplitd.service 2>/dev/null
 pkill -f /usr/local/lib/happsplit/tray.py 2>/dev/null
-python3 -I /usr/local/lib/happsplit/helper.py off
-for p in $(python3 -c 'import json;print(" ".join(json.load(open("/var/lib/happsplit/wrapped.json"))))' 2>/dev/null); do
-    if grep -q "happsplit wrapper" "$p" 2>/dev/null; then
-        rm -f "$p" && dpkg-divert --local --rename --remove "$p" && echo "Восстановлен: $p"
-    fi
-done
+python3 -I /usr/local/lib/happsplit/helper.py uninstall
 # ярлыки Flatpak/AppImage, изменённые Happ Split, возвращаем как были (у всех пользователей)
 for f in /home/*/.local/share/applications/*.desktop /root/.local/share/applications/*.desktop; do
     grep -q '^X-Happsplit=' "$f" 2>/dev/null || continue

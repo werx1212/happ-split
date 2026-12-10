@@ -8,6 +8,36 @@ import helper as h  # noqa: E402
 
 
 class HelperTest(unittest.TestCase):
+    def test_wrap_without_dpkg(self):
+        """Fedora/Arch: нет dpkg-divert — файл отодвигается сам, обновление программы не ломает обёртку."""
+        import tempfile
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        app = os.path.join(d, "app")
+        with open(app, "w") as f:
+            f.write("v1")
+        with mock.patch.object(h.shutil, "which", return_value=None), \
+                mock.patch.object(h, "DIVERTS", os.path.join(d, "diverts.json")), \
+                mock.patch.object(h, "STATE", d):
+            h.wrap(app)
+            self.assertTrue(h.is_our_wrapper(app))
+            with open(app + ".happsplit-real") as f:
+                self.assertEqual(f.read(), "v1")
+            h.wrap(app)  # повторно — ничего не меняется
+            with open(app, "w") as f:  # менеджер пакетов поставил новую версию поверх обёртки
+                f.write("v2")
+            h.wrap(app)
+            self.assertTrue(h.is_our_wrapper(app))
+            with open(app + ".happsplit-real") as f:
+                self.assertEqual(f.read(), "v2")
+            h.save_json(os.path.join(d, "wrapped.json"), [app])
+            with mock.patch.object(h, "need_root"), mock.patch.object(h, "rules_off"):
+                h.uninstall()
+            with open(app) as f:
+                self.assertEqual(f.read(), "v2")
+            self.assertFalse(os.path.exists(app + ".happsplit-real"))
+            self.assertEqual(h.load_json(os.path.join(d, "wrapped.json")), [])
+
     def test_hosts(self):
         self.assertEqual(h.clean_host("1.2.3.4"), "1.2.3.4/32")
         self.assertEqual(h.clean_host("*.Example.com"), "*.example.com")
