@@ -31,6 +31,16 @@ def _qicon(gicon):
     return None
 
 
+def _route_dev(ip):
+    """Через какой интерфейс система отправит пакет на адрес (без меток Happ Split)."""
+    try:
+        r = subprocess.run(["ip", "-j", "-6" if ":" in ip else "-4", "route", "get", ip],
+                           capture_output=True, text=True, timeout=5)
+        return (json.loads(r.stdout or "[]") or [{}])[0].get("dev")
+    except (OSError, ValueError, subprocess.SubprocessError, IndexError):
+        return None
+
+
 class LinuxBackend(Backend):
     platform = "linux"
     can_direct_apps = True
@@ -72,6 +82,39 @@ class LinuxBackend(Backend):
 
     def check_ip(self):
         return common.check_ip() or []
+
+    def dns_paths(self, cfg):
+        from happsplit_ui import netcheck as N
+        st = common.get_status() or {}
+        cfg = helper.validate(cfg)
+        on = bool(st.get("enabled") and st.get("rules_active") and st.get("tun_up"))
+        try:
+            with open("/etc/resolv.conf") as f:
+                conf = N.parse_resolv_conf(f.read())
+        except OSError:
+            conf = []
+        stub = bool(conf) and all(a.startswith("127.0.0.5") for a in conf)  # systemd-resolved
+        if on and stub and cfg["dns_vpn"]:
+            # запросы systemd-resolved правило nft переправляет на DNS_SERVER через туннель
+            return {"servers": [], "redirect": helper.DNS_SERVER}
+        servers = []
+        if stub:
+            try:
+                r = subprocess.run(["resolvectl", "dns"], capture_output=True, text=True, timeout=5)
+                servers = N.parse_resolvectl(r.stdout)
+            except (OSError, subprocess.SubprocessError):
+                return None
+        else:
+            servers = [("", a) for a in conf]
+        out = []
+        for iface, ip in servers:
+            if N.is_private(ip) or (st.get("enabled") and cfg["mode"] == "direct"):
+                tunnel = False  # роутер и «всё напрямую» — мимо туннеля
+            else:
+                dev = _route_dev(ip) if st.get("tun_up") else ""
+                tunnel = None if dev is None else dev == cfg["tun"]
+            out.append({"ip": ip, "iface": iface, "tunnel": tunnel})
+        return {"servers": out, "redirect": None}
 
     # --- обновления ---
     # пакет .rpm или из AUR обновляет менеджер пакетов (dnf, pacman), а не сама программа

@@ -40,6 +40,11 @@ class Backend:
         """-> [{route, ip, country, error}] (блокирующий)."""
         raise NotImplementedError
 
+    def dns_paths(self, cfg):
+        """Куда система шлёт запросы DNS и идут ли они через туннель (блокирующий, без сторонних сервисов).
+        -> {"servers": [{ip, iface, tunnel: True/False/None}], "redirect": адрес или None} или None."""
+        return None
+
     def menu_apps(self):
         """-> [(имя, ключ для конфига, значок QIcon или None, подпись)]."""
         return []
