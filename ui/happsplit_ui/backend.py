@@ -17,6 +17,7 @@ class Backend:
     can_remember_password = False  # пароль спрашивает polkit (Linux); на Windows окно уже от администратора
     remember_password = False
     can_update = False          # умеет ставить обновления сама (см. updater.py)
+    can_focus_route = False     # значок трея показывает маршрут активного окна (см. focus.py)
     exe_filter = "Программы (*)"
 
     def load_cfg(self):
@@ -39,6 +40,10 @@ class Backend:
     def check_ip(self):
         """-> [{route, ip, country, error}] (блокирующий)."""
         raise NotImplementedError
+
+    def focused_app(self, cfg):
+        """Активное окно (блокирующий, быстрый). -> {"route": "vpn" | "direct", "name"} или None (не узнать)."""
+        return None
 
     def menu_apps(self):
         """-> [(имя, ключ для конфига, значок QIcon или None, подпись)]."""

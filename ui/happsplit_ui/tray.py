@@ -12,6 +12,15 @@ from .i18n import t
 from .window import MainWindow, make_app, run_async
 
 
+FOCUS_EVERY_MS = 1500
+
+
+def focus_wanted(prefs, status):
+    """Показывать ли маршрут активного окна: включено в настройках и VPN работает с правилами."""
+    s = status or {}
+    return bool(prefs.get("tray_focus", True)) and bool(s.get("enabled", True)) and bool(s.get("tun_up"))
+
+
 class Tray:
     def __init__(self, backend):
         self.backend = backend
@@ -23,6 +32,9 @@ class Tray:
         self.blocked_seen = None
         self.last_block_note = 0
         self.busy = False
+        self.focus = None          # маршрут активного окна: {"route", "name"} или None
+        self.focus_busy = False
+        self.focus_cfg = None
 
         self.icon = QSystemTrayIcon(QIcon(logo.tray_pixmap(64, "off")))
         self.icon.setToolTip("Happ Split")
@@ -62,6 +74,10 @@ class Tray:
         self.timer = QTimer()
         self.timer.timeout.connect(self.poll)
         self.timer.start(5000)
+        self.focus_timer = QTimer()
+        self.focus_timer.timeout.connect(self.poll_focus)
+        if backend.can_focus_route:
+            self.focus_timer.start(FOCUS_EVERY_MS)
         self.poll()
 
     # --- меню ---
@@ -159,11 +175,12 @@ class Tray:
             state, text = "ok", t("VPN работает")
         if s.get("ks_blocked"):
             text += " · " + t("kill switch заблокировал попыток: {n}", n=s["ks_blocked"])
-        self.icon.setIcon(QIcon(logo.tray_pixmap(64, state)))
-        self.icon.setToolTip("Happ Split — " + text)
+        self.base_state, self.base_text = state, text
         self.status_act.setText(text)
+        self.prefs = Prefs()  # настройку значка могли поменять в окне
         try:
             cfg = self.current_cfg()
+            self.focus_cfg = cfg
             self.enabled_act.setChecked(cfg.get("enabled", True))
             if cfg.get("mode") in self.mode_acts:
                 self.mode_acts[cfg["mode"]].setChecked(True)
@@ -171,6 +188,7 @@ class Tray:
             pass
 
         prev, self.state = self.state, s
+        self.draw_icon()
         if prev is not None and s.get("enabled", True):
             if prev.get("tun_up") and not tun:
                 self.notify(t("Туннель Happ упал"), t("Приложения с kill switch остались без интернета, остальные "
@@ -185,6 +203,38 @@ class Tray:
                                                                      n=blocked - self.blocked_seen), True)
                 self.last_block_note = time.time()
             self.blocked_seen = blocked
+
+    # --- маршрут активного окна ---
+    def draw_icon(self):
+        state, text = getattr(self, "base_state", "off"), getattr(self, "base_text", "Happ Split")
+        f = self.focus if focus_wanted(self.prefs, self.state) else None
+        route = f["route"] if f else None
+        self.icon.setIcon(QIcon(logo.tray_pixmap(64, state, route)))
+        tip = "Happ Split — " + text
+        if f:
+            tip += "\n" + t("Активное окно: {name} — {route}", name=f["name"],
+                             route=t("через VPN") if route == "vpn" else t("напрямую"))
+        self.icon.setToolTip(tip)
+
+    def poll_focus(self):
+        if self.focus_busy or not focus_wanted(self.prefs, self.state) or self.focus_cfg is None:
+            if self.focus is not None and not focus_wanted(self.prefs, self.state):
+                self.focus = None
+                self.draw_icon()
+            return
+        self.focus_busy = True
+        cfg = self.focus_cfg
+
+        def done(res):
+            self.focus_busy = False
+            if isinstance(res, Exception):
+                res = None
+            if res is None:
+                return  # своё окно, рабочий стол или не узнать — оставляем как было
+            if res != self.focus:
+                self.focus = res
+                self.draw_icon()
+        run_async(lambda: self.backend.focused_app(cfg), done)
 
     def ask_close(self):
         """VPN упал: программы «только с VPN» уже без интернета — спросить, закрыть ли их (Linux).

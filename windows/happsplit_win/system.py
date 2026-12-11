@@ -36,6 +36,31 @@ def ps_json(script):
     return data if isinstance(data, list) else [data]
 
 
+def foreground_exe():
+    """Путь к программе активного окна или None (своё окно, рабочий стол, защищённый процесс)."""
+    import ctypes
+    from ctypes import wintypes as wt
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value or pid.value == os.getpid():
+        return None
+    h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wt.DWORD(len(buf))
+        if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return None
+        return buf.value
+    finally:
+        kernel32.CloseHandle(h)
+
+
 def get_network(cfg):
     routes = ps_json(
         "Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | "

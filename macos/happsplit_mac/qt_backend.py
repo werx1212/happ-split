@@ -56,6 +56,7 @@ class MacBackend(Backend):
     can_dns_vpn = True
     can_profiles = True
     can_socks_port = True
+    can_focus_route = True
     exe_filter = "Программы (*.app);;Все файлы (*)"
 
     can_update = getattr(sys, "frozen", False)  # обновляется собранное .app, не исходники
@@ -126,6 +127,23 @@ class MacBackend(Backend):
             return self._call("status", timeout=10)["status"]
         except (OSError, ValueError):
             return None
+
+    def focused_app(self, cfg):
+        """Программа на переднем плане через lsappinfo (без разрешений «Универсального доступа»)."""
+        from happsplit_ui import focus as F
+        try:
+            asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=2).stdout.strip()
+            if not asn:
+                return None
+            info = subprocess.run(["lsappinfo", "info", "-only", "bundlepath", asn], capture_output=True, text=True,
+                                  timeout=2).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        path = F.lsappinfo_path(info)
+        if not path or bundle_of(sys.executable) == path:
+            return None
+        route, app = F.route_for(cfg, path)
+        return {"route": route, "name": F.display_name(path, app)}
 
     def check_ip(self):
         try:

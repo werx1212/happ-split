@@ -40,6 +40,7 @@ class WindowsBackend(Backend):
     can_driver = HAS_DRIVER
     can_vpn_hosts = HAS_DRIVER  # без драйвера напрямую ничего не идёт — «через VPN» и так всё
     can_profiles = True
+    can_focus_route = True
     exe_filter = "Программы (*.exe)"
 
     can_update = getattr(sys, "frozen", False)  # из исходников обновлять нечего
@@ -104,6 +105,14 @@ class WindowsBackend(Backend):
         vpn = dict(trace(), route="Обычный маршрут (VPN)")
         direct = dict(trace(phys_ip) if phys_ip else {"error": "сеть не найдена"}, route="Напрямую")
         return [vpn, direct]
+
+    def focused_app(self, cfg):
+        from happsplit_ui import focus as F
+        path = S.foreground_exe()
+        if not path:
+            return None
+        route, app = F.route_for(cfg, path, windows=True)
+        return {"route": route, "name": F.display_name(path, app)}
 
     # --- программы из меню «Пуск» ---
     def _scan(self):

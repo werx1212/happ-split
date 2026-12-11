@@ -27,6 +27,8 @@ The same Qt window on Linux and Windows:
 
 - **Status card** — “VPN is on / off”, a master switch and **Check IP** with country flags
   (via Cloudflare trace — Happ often routes “what is my IP” sites directly).
+- **Tray icon shows the active window's route**: green when it goes via the VPN, orange when direct. Linux: X11,
+  Hyprland, sway and XWayland apps (needs `xprop`); native Wayland windows in GNOME and KDE are not detected.
 - **Mode** for all other apps: *All via VPN* or *All direct*.
 - **App cards** with an icon, route (*Follow mode / Via VPN / Direct*), **Kill switch** and **VPN only**
   toggles, a plain-language note about what happens if the VPN drops, live activity (running, connections)
