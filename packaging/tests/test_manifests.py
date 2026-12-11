@@ -42,6 +42,11 @@ class ManifestTest(unittest.TestCase):
                          "werx1212.HappSplit.Lite.locale.en-US.yaml")
         self.assertIn("PackageName: Happ Split Lite", lite)
         self.assertIn("Moniker: happsplit-lite", lite)
+        import yaml  # все манифесты winget — правильный YAML (двоеточие в описании ломало его)
+        for root, _, files in os.walk(os.path.join(out, "winget")):
+            for f in files:
+                with open(os.path.join(root, f), encoding="utf-8") as fh:
+                    self.assertIsInstance(yaml.safe_load(fh), dict)
 
     def test_partial_and_bad_version(self):
         made, out = self.make({"HappSplit-1.4.0-macos-arm64.dmg": B})

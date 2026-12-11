@@ -9,6 +9,7 @@ dist — файлы релиза (нужен SHA256SUMS.txt), out — куда �
     winget/manifests/w/werx1212/HappSplit[/Lite]/<версия>/*.yaml — microsoft/winget-pkgs (Full и Lite)
 Ничего никуда не отправляет: это делают отдельные шаги CI, и только если заданы их секреты.
 """
+import json
 import os
 import re
 import sys
@@ -175,7 +176,7 @@ PackageName: Happ Split{' Lite' if pid.endswith('.Lite') else ''}
 PackageUrl: {URL}
 License: GPL-3.0
 LicenseUrl: {URL}/blob/main/LICENSE
-ShortDescription: {DESC_EN}
+ShortDescription: {json.dumps(DESC_EN)}
 Description: |-
   Happ Split works next to the Happ VPN client and decides which programs and sites go through the VPN
   and which go direct. Kill switch for chosen programs, presets, traffic chart, tray icon.
