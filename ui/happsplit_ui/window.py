@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QF
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
                                QRadioButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
-from . import i18n, logo, presets, theme, transfer, update_ui
+from . import i18n, logo, netcheck, presets, theme, transfer, update_ui
 from . import widgets as W
 from .backend import Prefs
 from .i18n import t
@@ -337,7 +337,10 @@ class MainWindow(QWidget):
         self.enabled.toggled.connect(self.on_enabled)
         self.check_b = W.button(t("Проверить IP"), None, t("Показать внешний IP через VPN и напрямую"))
         self.check_b.clicked.connect(self.on_check)
-        right = W.vbox(W.hbox(W.label("Happ Split", "muted"), self.enabled, spacing=6), self.check_b, spacing=8)
+        self.leaks_b = W.button(t("Утечки"), None, t("Проверить, не уходят ли DNS и IPv6 мимо VPN"))
+        self.leaks_b.clicked.connect(self.show_leaks)
+        right = W.vbox(W.hbox(W.label("Happ Split", "muted"), self.enabled, spacing=6),
+                       W.hbox(self.check_b, self.leaks_b, spacing=6), spacing=8)
         lay = QHBoxLayout(self.st_card)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(14)
@@ -639,6 +642,24 @@ class MainWindow(QWidget):
         rm = W.button(t("Убрать выбранное"))
         rm.clicked.connect(self.remove_host)
         lay.addWidget(W.hbox(None, self.host_switch, rm))
+
+        lay.addWidget(W.label(t("Проверить сайт"), "h2"))
+        lay.addWidget(W.label(t("Открывается ли сайт с этого компьютера и каким маршрутом он пойдёт по вашим правилам."),
+                              "muted", wrap=True))
+        self.site_in = QLineEdit()
+        self.site_in.setPlaceholderText(t("например, youtube.com"))
+        self.site_in.returnPressed.connect(self.on_site_check)
+        self.site_b = W.button(t("Проверить"))
+        self.site_b.clicked.connect(self.on_site_check)
+        row2 = QHBoxLayout()
+        row2.addWidget(self.site_in, 1)
+        row2.addWidget(self.site_b)
+        lay.addLayout(row2)
+        self.site_results = QListWidget()
+        self.site_results.setWordWrap(True)
+        self.site_results.setMaximumHeight(120)
+        self.site_results.hide()
+        lay.addWidget(self.site_results)
         return page
 
     HOST_LISTS = (("hosts", "напрямую"), ("vpn_hosts", "через VPN"))
@@ -700,8 +721,47 @@ class MainWindow(QWidget):
         m = QMenu(self)
         if self.backend.can_vpn_hosts:
             m.addAction(t("Поменять маршрут"), self.switch_hosts)
+        m.addAction(t("Проверить сайт"), self.check_selected_hosts)
         m.addAction(t("Убрать"), self.remove_host)
         m.exec(self.hosts_list.viewport().mapToGlobal(pos))
+
+    def check_selected_hosts(self):
+        for _key, h in self.selected_hosts()[:5]:
+            if "/" not in h:  # подсеть не проверить
+                self.check_site(h.removeprefix("*."))
+
+    def on_site_check(self):
+        v = self.site_in.text().strip()
+        if v:
+            self.check_site(v)
+
+    def check_site(self, value):
+        """Открывается ли сайт и каким маршрутом пойдёт (как на Android)."""
+        try:
+            host = netcheck.clean_site(value)
+        except ValueError:
+            QMessageBox.warning(self, "Happ Split", t("Не похоже на адрес сайта: {v}", v=value))
+            return
+        cfg = copy.deepcopy(self.cfg)
+        it = QListWidgetItem(t("{host}: проверяю…", host=host))
+        self.site_results.insertItem(0, it)
+        while self.site_results.count() > 10:
+            self.site_results.takeItem(self.site_results.count() - 1)
+        self.site_results.show()
+        self.site_in.clear()
+
+        def done(res):
+            if isinstance(res, Exception):
+                res = {"host": host, "ok": False, "error": str(res), "ips": [], "ms": None}
+            route, why, rule = netcheck.site_route(cfg, host, res.get("ips") or [])
+            text, tip = site_text(res, route, why, rule, self.backend.can_direct_apps)
+            try:
+                it.setText(text)
+                it.setToolTip(tip)
+                it.setForeground(QColor(W.COLORS.get("ok" if res.get("ok") else "bad", "#888")))
+            except RuntimeError:  # окно закрыто
+                pass
+        run_async(lambda: netcheck.probe_site(host), done)
 
     # --- трафик и процессы ---
     def traffic_page(self):
@@ -945,11 +1005,149 @@ class MainWindow(QWidget):
     def show_settings(self):
         Settings(self).exec()
 
+    def show_leaks(self):
+        LeakDialog(self).exec()
+
     def closeEvent(self, e):
         if self.apply_timer.isActive():  # не потерять последние правки
             self.apply_timer.stop()
             self.do_apply()
         super().closeEvent(e)
+
+
+def site_text(res, route, why, rule, can_direct=True):
+    """Строка результата проверки сайта и подсказка к ней."""
+    host = res["host"]
+    if res.get("ok"):
+        head = t("✓ {host}: открывается, {ms} мс", host=host, ms=res.get("ms") or 0)
+    else:
+        head = t("✕ {host}: не открывается ({why})", host=host, why=t(res.get("error") or "нет ответа"))
+    way = t("через VPN") if route == "vpn" else t("напрямую")
+    if why == "host":
+        where = t("{way}, правило «{rule}» в «Сайты и IP»", way=way, rule=rule)
+    elif why == "vpn_host":
+        where = t("{way}, правило «{rule}» в «Сайты и IP»", way=way, rule=rule)
+    else:
+        where = t("{way} по режиму; программы со своим маршрутом — по нему", way=way)
+    tip = t("Адреса: {ips}", ips=", ".join(res.get("ips") or []) or "—")
+    if route == "vpn":
+        tip += "\n" + t("Сам Happ по своим правилам может пустить сайт напрямую (например, сайты вашей страны).")
+    return f"{head}\n{t('Маршрут')}: {where}", tip
+
+
+LEVEL_ROLE = {netcheck.OK: "pill-ok", netcheck.WARN: "pill-warn", netcheck.LEAK: "pill-bad", netcheck.UNKNOWN: "pill"}
+LEVEL_TEXT = {netcheck.OK: "Всё в порядке", netcheck.WARN: "Внимание", netcheck.LEAK: "Утечка",
+              netcheck.UNKNOWN: "Неизвестно"}
+
+
+def ip_verdict(ips):
+    """Итог «Проверить IP» для окна утечек -> (уровень, текст)."""
+    ok = [r for r in ips if r.get("ip")]
+    if not ok:
+        return netcheck.UNKNOWN, t("Внешний IP узнать не удалось.")
+    parts = [f"{t(r['route'])}: {r['ip']} {i18n.country(r.get('country'))}".strip() for r in ok]
+    vpn = [r for r in ok if netcheck.route_kind(r.get("route")) == "vpn"]
+    direct = [r for r in ok if netcheck.route_kind(r.get("route")) == "direct"]
+    if vpn and direct and vpn[0]["ip"] == direct[0]["ip"]:
+        return netcheck.LEAK, t("IP одинаковые: туннель Happ не работает или обход не настроен") + "\n" + \
+            "\n".join(parts)
+    return netcheck.OK, "\n".join(parts)
+
+
+class LeakDialog(QDialog):
+    """Проверка утечек одной кнопкой: IP, DNS, IPv6."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.report = None
+        self.setWindowTitle(t("Проверка утечек"))
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(W.label(t("Проверяет, не уходит ли что-то мимо VPN. Проверка идёт маршрутом остальных "
+                                "программ (по режиму)."), "muted", wrap=True))
+        self.rows = {}
+        for key, title in (("ip", "Внешний IP"), ("dns", "DNS"), ("ipv6", "IPv6")):
+            pill = W.label(t("Проверяю…"), "pill")
+            text = W.label("", wrap=True)
+            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            c = W.card()
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.addWidget(W.hbox(W.label(t(title), "h2"), None, pill))
+            cl.addWidget(text)
+            lay.addWidget(c)
+            self.rows[key] = (pill, text)
+        self.ext_b = W.button(t("Подробная проверка DNS…"), None,
+                              t("Узнать, какие DNS-серверы на самом деле видят ваши запросы. Обращается к стороннему "
+                                "сервису bash.ws (как dnsleaktest.com)."))
+        self.ext_b.clicked.connect(self.on_external)
+        self.ext_text = W.label("", wrap=True)
+        self.ext_text.hide()
+        lay.addWidget(self.ext_text)
+        self.again = W.button(t("Проверить снова"))
+        self.again.clicked.connect(self.start)
+        close = W.button(t("Готово"), "primary")
+        close.clicked.connect(self.accept)
+        lay.addWidget(W.hbox(self.ext_b, None, self.again, close))
+        self.start()
+
+    def set_row(self, key, level, text):
+        pill, lbl = self.rows[key]
+        pill.setText(t(LEVEL_TEXT[level]))
+        pill.setProperty("role", LEVEL_ROLE[level])
+        W.restyle(pill)
+        lbl.setText(text)
+        lbl.setMinimumHeight(lbl.heightForWidth(max(lbl.width(), 440)))
+        self.adjustSize()
+
+    def start(self):
+        self.again.setEnabled(False)
+        self.ext_b.setEnabled(False)
+        for key in self.rows:
+            pill, lbl = self.rows[key]
+            pill.setText(t("Проверяю…"))
+            pill.setProperty("role", "pill")
+            W.restyle(pill)
+            lbl.setText("")
+        be, cfg = self.win.backend, copy.deepcopy(self.win.cfg)
+        run_async(lambda: netcheck.leak_report(be.check_ip, lambda: be.dns_paths(cfg)), self.show_report)
+
+    def show_report(self, rep):
+        try:
+            self.again.setEnabled(True)
+            self.ext_b.setEnabled(True)
+        except RuntimeError:  # окно уже закрыто
+            return
+        if isinstance(rep, Exception):
+            for key in self.rows:
+                self.set_row(key, netcheck.UNKNOWN, t("Проверка не удалась: {e}", e=rep))
+            return
+        self.report = rep
+        self.set_row("ip", *ip_verdict(rep["ip"]))
+        for key in ("dns", "ipv6"):
+            lvl, txt, kw = rep[key]
+            if "country" in kw:
+                kw = dict(kw, country=i18n.country(kw["country"]) or "?")
+            self.set_row(key, lvl, t(txt, **kw) if kw else t(txt))
+
+    def on_external(self):
+        self.ext_b.setEnabled(False)
+        self.ext_text.setText(t("Спрашиваю bash.ws…"))
+        self.ext_text.show()
+        ips = (self.report or {}).get("ip") or []
+        mode = self.win.mode()
+
+        def done(res):
+            try:
+                self.ext_b.setEnabled(True)
+            except RuntimeError:
+                return
+            lvl, txt, kw = res if not isinstance(res, Exception) else (netcheck.UNKNOWN, str(res), {})
+            self.ext_text.setText(f"bash.ws · {t(LEVEL_TEXT[lvl])}: " + (t(txt, **kw) if kw else t(txt)))
+        run_async(lambda: netcheck.external_dns_report(ips, mode), done)
 
 
 # ---------- первое знакомство ----------
