@@ -18,6 +18,7 @@ jobs:
       WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
       TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
