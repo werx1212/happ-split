@@ -65,8 +65,8 @@ EN = {
     # маршрут активного окна в трее
     "Активное окно: {name} — {route}": "Active window: {name} — {route}",
     "Значок показывает маршрут окна": "Icon shows the window's route",
-    "Значок в трее зеленеет, когда активное окно идёт через VPN, и становится оранжевым, когда напрямую.":
-        "The tray icon turns green when the active window goes via the VPN and orange when it goes direct.",
+    "Значок в трее зеленеет, когда активное окно идёт через VPN, и становится серым, когда напрямую.":
+        "The tray icon turns green when the active window goes via the VPN and grey when it goes direct.",
     "Выключите, чтобы Happ Split перестал вмешиваться в сеть": "Turn off to stop Happ Split from changing the network",
     "Состояние неизвестно": "Status unknown",
     "Не удалось получить состояние. Возможно, Happ Split ещё не установлен.":

@@ -1041,7 +1041,7 @@ class Settings(QDialog):
             self.focus_sw.toggled.connect(lambda on: self.set_pref("tray_focus", on))
             lay.addWidget(self.row(t("Значок показывает маршрут окна"),
                                    t("Значок в трее зеленеет, когда активное окно идёт через VPN, и становится "
-                                     "оранжевым, когда напрямую."), self.focus_sw))
+                                     "серым, когда напрямую."), self.focus_sw))
         if be.can_remember_password:
             self.remember = W.Switch(bool(win.prefs.get("remember_password", False)))
             self.remember.toggled.connect(self.on_remember)

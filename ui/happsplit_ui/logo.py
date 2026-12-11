@@ -4,7 +4,7 @@ from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPai
 
 
 # маршрут активного окна (значок трея): цвет фона и какая ветка яркая
-FOCUS_BG = {None: ("#4f8dff", "#2a4fd6"), "vpn": ("#34c77b", "#178a52"), "direct": ("#ffa94d", "#d9731a")}
+FOCUS_BG = {None: ("#4f8dff", "#2a4fd6"), "vpn": ("#34c77b", "#178a52"), "direct": ("#9aa0a6", "#5f6368")}
 
 
 def paint(p, size, focus=None):
@@ -62,7 +62,7 @@ def icon():
 
 def tray_pixmap(size, state, focus=None):
     """Значок трея: логотип с цветной точкой состояния (ok / bad / off).
-    focus — маршрут активного окна ("vpn" / "direct"): зелёный или оранжевый фон."""
+    focus — маршрут активного окна ("vpn" / "direct"): зелёный или серый фон."""
     pm = pixmap(size, focus)
     # с цветом маршрута точка не нужна: его показывают только при работающем VPN
     color = None if focus else {"ok": "#3ecf7a", "bad": "#ff5c5c", "off": "#9aa0a6"}.get(state)
