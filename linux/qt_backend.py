@@ -74,12 +74,16 @@ class LinuxBackend(Backend):
         return common.check_ip() or []
 
     # --- обновления ---
-    can_update = True
+    # пакет .rpm или из AUR обновляет менеджер пакетов (dnf, pacman), а не сама программа
+    can_update = not os.path.exists(common.LIB + "/packaged")
 
     def update_asset(self, version, names):
         """Стоит пакет .deb — обновляем пакетом, иначе архивом (как ставили install.sh)."""
-        r = subprocess.run(["dpkg-query", "-W", "-f=${Status}", "happsplit"], capture_output=True, text=True)
-        deb = r.returncode == 0 and "installed" in r.stdout and " not-installed" not in r.stdout
+        try:
+            r = subprocess.run(["dpkg-query", "-W", "-f=${Status}", "happsplit"], capture_output=True, text=True)
+        except OSError:  # нет dpkg — не Debian
+            r = None
+        deb = r is not None and r.returncode == 0 and "installed" in r.stdout and " not-installed" not in r.stdout
         name = f"happsplit_{version}_all.deb" if deb else f"happsplit-linux-{version}.tar.gz"
         return name if name in names else None
 

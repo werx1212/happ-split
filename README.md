@@ -11,8 +11,19 @@
 | Android 8+ | спутник для Happ: сайты напрямую одной кнопкой (и QR), проверка обхода и сайтов, блокировка рекламы, уведомление при падении VPN, трафик по приложениям | [android/](android/README.md) |
 
 Готовые сборки — на странице [Releases](https://github.com/werx1212/happ-split/releases):
-`.deb` для Debian/Ubuntu/Kali, архив для любого Linux, `HappSplit-Lite.exe` и `HappSplit-Full.exe`
+`.deb` для Debian/Ubuntu/Kali, `.rpm` для Fedora, архив для любого Linux, `HappSplit-Lite.exe` и `HappSplit-Full.exe`
 для Windows ([чем отличаются](windows/README.md#какую-версию-выбрать)), `.dmg` для Mac, `HappSplit-Android-*.apk` для Android.
+
+Или через менеджер пакетов:
+
+| Система | Команда | Обновления |
+|---|---|---|
+| Arch, Manjaro (AUR) | `yay -S happsplit` | через pacman/yay |
+| Fedora | `sudo dnf install ./happsplit-*.noarch.rpm` (файл из Releases) | `dnf` с новым файлом |
+| Windows (winget) | `winget install werx1212.HappSplit` (с драйвером) или `werx1212.HappSplit.Lite` | сама программа или `winget upgrade` |
+| macOS (Homebrew) | `brew install --cask werx1212/tap/happ-split` | сама программа |
+
+Как собираются и публикуются пакеты — [packaging/](packaging/README.md).
 
 Окно одинаковое на Linux, Windows и macOS (Qt):
 - карточка состояния VPN, главный переключатель и «Проверить IP» с флагами стран;
@@ -28,7 +39,7 @@
 
 **Обновления.** Раз в 6 часов программа смотрит последний релиз на GitHub. Если есть новее, в окне
 появляется «Доступна версия …» и пункт в меню трея; по кнопке «Обновить» она скачивает свой файл
-(.deb или архив на Linux, .exe на Windows, .dmg на macOS), проверяет подпись автора (Ed25519,
+(.deb или архив на Linux, .exe на Windows, .dmg на macOS; пакеты .rpm и AUR обновляет менеджер пакетов), проверяет подпись автора (Ed25519,
 `SHA256SUMS.txt.sig` в релизе) и ставит его, спросив пароль администратора. На macOS это снимает
 главное неудобство версии без подписи Apple: обновлённое приложение не попадает в карантин
 Gatekeeper. Проверку и автоустановку можно выключить в настройках.

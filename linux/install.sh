@@ -3,11 +3,11 @@
 set -e
 [ "$(id -u)" = 0 ] || { echo "Запустите через sudo"; exit 1; }
 cd "$(dirname "$0")"
-for c in nft ip pkexec sg dpkg-divert python3; do
+for c in nft ip pkexec sg python3; do
     command -v "$c" >/dev/null || { echo "Не найдено: $c"; exit 1; }
 done
 python3 -c 'import gi; gi.require_version("Gtk", "3.0"); gi.require_version("Notify", "0.7"); from gi.repository import Gtk, Notify' 2>/dev/null \
-    || { echo "Нужны: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7"; exit 1; }
+    || { echo "Нужны: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-notify-0.7 (Fedora: python3-gobject gtk3 libnotify)"; exit 1; }
 python3 -c 'from PySide6.QtWidgets import QApplication; from PySide6.QtNetwork import QLocalServer' 2>/dev/null \
     || echo "Для нового окна и трея поставьте: sudo apt install python3-pyside6.qtwidgets python3-pyside6.qtnetwork (без них откроется прежнее окно)"
 python3 -c 'import gi; gi.require_version("AyatanaAppIndicator3", "0.1")' 2>/dev/null \

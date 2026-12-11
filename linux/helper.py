@@ -6,6 +6,7 @@
   refresh [--offline]   (root) заново применить правила, переразрешить домены, обновить шлюз
                         --offline: не разрешать домены (берётся кэш) — для запуска при загрузке
   off                   (root) снять все правила (обёртки приложений остаются)
+  uninstall             (root) снять правила и убрать обёртки (перед удалением пакета)
   render [config.json]  показать, какие правила nft будут применены (без root, ничего не меняет)
   status                показать состояние в JSON
   check-host <хост>     проверить хост (для окна настройки)
@@ -20,6 +21,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -590,13 +592,50 @@ def refresh(offline=False):
 
 # ---------- обёртки приложений ----------
 
+# Настоящий файл программы отодвигается в <путь>.happsplit-real. На Debian/Ubuntu — через dpkg-divert
+# (тогда обновление пакета программы кладёт новую версию сразу туда); в других системах (пакеты .rpm,
+# AUR) — сами, с записью в DIVERTS: обёртку, затёртую обновлением, восстановит wrap() при обновлении правил.
+DIVERTS = STATE + "/diverts.json"
+
+
+def _dpkg():
+    return shutil.which("dpkg-divert") is not None
+
+
+def divert_truename(path):
+    if _dpkg():
+        return run(["dpkg-divert", "--truename", path]).stdout.strip()
+    return load_json(DIVERTS, {}).get(path, path)
+
+
+def divert_add(path, real):
+    if _dpkg():
+        run(["dpkg-divert", "--local", "--rename", "--divert", real, "--add", path])
+        return
+    d = load_json(DIVERTS, {})
+    os.rename(path, real)
+    d[path] = real
+    save_json(DIVERTS, d)
+
+
+def divert_remove(path):
+    if _dpkg():
+        run(["dpkg-divert", "--local", "--rename", "--remove", path], check=False)
+        return
+    d = load_json(DIVERTS, {})
+    real = d.pop(path, None)
+    if real and os.path.lexists(real) and not os.path.lexists(path):
+        os.rename(real, path)
+    save_json(DIVERTS, d)
+
+
 def wrap(path):
-    true = run(["dpkg-divert", "--truename", path]).stdout.strip()
+    true = divert_truename(path)
     if true == path:
         if not os.path.isfile(path):
             die(f"файл не найден: {path}")
         real = path + ".happsplit-real"
-        run(["dpkg-divert", "--local", "--rename", "--divert", real, "--add", path])
+        divert_add(path, real)
     else:
         real = true  # уже перенаправлен (например, нашей ручной обёрткой .real)
         if os.path.lexists(path) and not is_our_wrapper(path):
@@ -618,7 +657,20 @@ def wrap(path):
 def unwrap(path):
     if is_our_wrapper(path):
         os.remove(path)
-        run(["dpkg-divert", "--local", "--rename", "--remove", path], check=False)
+        divert_remove(path)
+
+
+def uninstall():
+    """Перед удалением пакета: снять правила и вернуть на место все обёрнутые программы."""
+    need_root()
+    rules_off()
+    wrapped_file = STATE + "/wrapped.json"
+    for p in load_json(wrapped_file, []):
+        try:
+            unwrap(p)
+        except OSError as e:
+            print(f"{p}: {e}", file=sys.stderr)
+    save_json(wrapped_file, [])
 
 
 def ensure_groups(username):
@@ -772,6 +824,9 @@ def main():
         need_root()
         rules_off()
         print("Все правила сняты.")
+    elif cmd == "uninstall":
+        uninstall()
+        print("Правила сняты, программы возвращены на место.")
     elif cmd == "render":
         cfg = validate(load_json(a[1] if len(a) > 1 else CFG, DEFAULT_CFG))
         wan, _ = detect_wan(cfg["tun"])

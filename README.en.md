@@ -11,7 +11,15 @@ sites go through the VPN and which go direct, plus a per-app kill switch.
 | Android 8+ | companion for Happ: direct sites in one tap (or QR), bypass and site checks, ad blocking, VPN-drop alerts, per-app traffic | [android/](android/README.md) |
 
 Downloads are on the [Releases](https://github.com/werx1212/happ-split/releases) page: a `.deb` for
-Debian/Ubuntu/Kali, an archive for any Linux, `HappSplit-Lite.exe` and `HappSplit-Full.exe` for Windows.
+Debian/Ubuntu/Kali, an `.rpm` for Fedora, an archive for any Linux, `HappSplit-Lite.exe` and `HappSplit-Full.exe`
+for Windows, `.dmg` for Mac. Or with a package manager:
+
+```
+yay -S happsplit                                # Arch (AUR); updates via pacman
+sudo dnf install ./happsplit-*.noarch.rpm       # Fedora, file from Releases
+winget install werx1212.HappSplit               # Windows, driver build (or werx1212.HappSplit.Lite)
+brew install --cask werx1212/tap/happ-split     # macOS
+```
 
 ## The window
 

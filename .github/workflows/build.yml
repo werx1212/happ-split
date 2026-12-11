@@ -15,9 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Синтаксис
-        run: python3 -m py_compile linux/*.py && bash -n linux/install.sh linux/uninstall.sh linux/launch linux/build-deb.sh
+        run: python3 -m py_compile linux/*.py && bash -n linux/install.sh linux/uninstall.sh linux/launch linux/build-deb.sh linux/build-rpm.sh linux/pkg/stage.sh && sh -n linux/pkg/hooks.sh
       - name: Тесты логики
-        run: python3 -m unittest discover -s linux/tests -v
+        run: python3 -m unittest discover -s linux/tests -v && python3 -m unittest discover -s packaging/tests -v
       - name: Тесты окна (Qt)
         run: |
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q PySide6-Essentials
@@ -46,6 +46,33 @@ jobs:
           tar -C /tmp --transform "s,^,happsplit-linux-9.9.10/," -czf /tmp/upd/happsplit-linux-9.9.10.tar.gz linux ui LICENSE
           sudo python3 -I linux/tests/update_deb.py /tmp/upd
           sudo apt-get remove -y happsplit
+      - name: Пакет .rpm
+        run: |
+          sudo apt-get install -y --no-install-recommends rpm
+          OUT=$PWD/dist linux/build-rpm.sh "$(python3 -c "import sys; sys.path.insert(0, 'ui'); from happsplit_ui.version import VERSION; print(VERSION)")"
+      - name: Установка .rpm в Fedora (проверка)
+        run: |
+          docker run --rm -v "$PWD/dist:/d:ro" fedora:latest sh -ec '
+            dnf install -y -q /d/*.rpm
+            test -x /usr/local/lib/happsplit/helper.py && grep -qx rpm /usr/local/lib/happsplit/packaged
+            python3 -I /usr/local/lib/happsplit/helper.py render >/dev/null
+            dnf remove -y -q happsplit && test ! -e /usr/local/lib/happsplit/helper.py'
+      - name: Пакет AUR собирается и ставится в Arch (проверка)
+        run: |
+          V=9.9.1; T=$(mktemp -d)
+          tar --exclude=__pycache__ --exclude='linux/tests' --transform "s,^,happsplit-linux-$V/," \
+              -czf "$T/happsplit-linux-$V.tar.gz" linux ui LICENSE
+          (cd "$T" && sha256sum happsplit-linux-$V.tar.gz > SHA256SUMS.txt)
+          python3 packaging/make_manifests.py "$V" "$T" "$T/out"
+          cp "$T/happsplit-linux-$V.tar.gz" "$T/out/aur/"
+          docker run --rm -v "$T/out/aur:/src:ro" archlinux:latest sh -ec '
+            pacman -Syu --noconfirm -q --needed base-devel >/dev/null
+            useradd -m b && cp -r /src /home/b/aur && chown -R b /home/b/aur
+            su b -c "cd /home/b/aur && makepkg --noconfirm -d" && cd /home/b/aur
+            su b -c "cd /home/b/aur && makepkg --printsrcinfo" | diff - /home/b/aur/.SRCINFO
+            pacman -U --noconfirm happsplit-*.pkg.tar.zst
+            grep -qx pacman /usr/local/lib/happsplit/packaged
+            pacman -R --noconfirm happsplit && test ! -e /usr/local/lib/happsplit/helper.py'
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -195,3 +222,88 @@ jobs:
         with:
           files: dist/*
           body_path: .github/release-notes.md
+      - name: Манифесты для AUR, Homebrew и winget
+        run: python3 packaging/make_manifests.py "${GITHUB_REF_NAME#v}" dist manifests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+          include-hidden-files: true
+
+  # Публикация в чужие репозитории. Каждый шаг работает, только если задан его секрет
+  # (см. packaging/README.md); без секрета манифесты просто лежат в артефакте «manifests».
+  publish-aur:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+      - name: Нет секрета AUR_SSH_KEY — пропуск
+        if: env.AUR_SSH_KEY == ''
+        run: |
+          echo '::notice::AUR не обновлён: нет секрета AUR_SSH_KEY'
+      - name: Отправить PKGBUILD в AUR
+        if: env.AUR_SSH_KEY != ''
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur && chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/happsplit.git aur
+          cp manifests/aur/PKGBUILD manifests/aur/.SRCINFO manifests/aur/happsplit.install aur/
+          cd aur
+          git config user.name werx1212 && git config user.email 61749374+werx1212@users.noreply.github.com
+          git add -A && git commit -qm "Happ Split ${GITHUB_REF_NAME#v}" && git push origin HEAD:master
+
+  publish-homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+      - name: Нет секрета HOMEBREW_TAP_TOKEN — пропуск
+        if: env.TAP_TOKEN == ''
+        run: |
+          echo '::notice::Homebrew не обновлён: нет секрета HOMEBREW_TAP_TOKEN'
+      - name: Обновить cask в werx1212/homebrew-tap
+        if: env.TAP_TOKEN != ''
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/werx1212/homebrew-tap.git" tap
+          install -D -m 644 manifests/homebrew/Casks/happ-split.rb tap/Casks/happ-split.rb
+          cd tap
+          git config user.name werx1212 && git config user.email 61749374+werx1212@users.noreply.github.com
+          git add -A && git commit -qm "happ-split ${GITHUB_REF_NAME#v}" && git push
+
+  publish-winget:
+    needs: release
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+      - name: Нет секрета WINGET_TOKEN — пропуск
+        if: env.WINGET_TOKEN == ''
+        run: |
+          echo '::notice::winget не обновлён: нет секрета WINGET_TOKEN'
+      - name: Предложить манифест в microsoft/winget-pkgs (откроется PR)
+        if: env.WINGET_TOKEN != ''
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          $ver = "$env:GITHUB_REF_NAME".TrimStart("v")
+          # Full и Lite — два пакета, каждый своим PR
+          Get-ChildItem manifests/winget -Recurse -Directory | Where-Object Name -eq $ver | ForEach-Object {
+            ./wingetcreate.exe submit --token $env:WINGET_TOKEN $_.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
