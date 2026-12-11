@@ -21,9 +21,10 @@ MAINTAINER = "werx1212 <61749374+werx1212@users.noreply.github.com>"
 DESC_EN = "Split tunneling for the Happ VPN client: per-app and per-site routing, kill switch, tray icon"
 # пакет winget -> (файл релиза, команда, что это)
 WINGET = {
-    "werx1212.HappSplit": ("HappSplit-Full.exe", "happsplit",
+    # в winget идёт сборка папкой в .zip (её антивирусы трогают реже, чем один .exe; обновляет её winget)
+    "werx1212.HappSplit": ("HappSplit-Full-win64.zip", "happsplit",
                            "Full build with the WinDivert driver: per-app direct routing, kill switch, sites."),
-    "werx1212.HappSplit.Lite": ("HappSplit-Lite.exe", "happsplit-lite",
+    "werx1212.HappSplit.Lite": ("HappSplit-Lite-win64.zip", "happsplit-lite",
                                 "Lite build without a driver: kill switch and direct sites only."),
 }
 WINGET_SCHEMA = "1.9.0"
@@ -150,19 +151,22 @@ end
 # ---------- winget ----------
 
 def winget(pid, ver, sha, date):
-    exe, command, build = WINGET[pid]
+    zipname, command, build = WINGET[pid]
+    folder = zipname[:-len("-win64.zip")]
     head = f"PackageIdentifier: {pid}\nPackageVersion: {ver}\n"
     schema = "# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}." + WINGET_SCHEMA + ".schema.json\n"
     version = (schema.format(kind="version") + head +
                f"DefaultLocale: en-US\nManifestType: version\nManifestVersion: {WINGET_SCHEMA}\n")
     installer = (schema.format(kind="installer") + head +
-                 f"""InstallerType: portable
-Commands:
-- {command}
+                 f"""InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: {folder}\\{folder}.exe
+  PortableCommandAlias: {command}
 ReleaseDate: {date}
 Installers:
 - Architecture: x64
-  InstallerUrl: {DL.format(ver=ver, name=exe)}
+  InstallerUrl: {DL.format(ver=ver, name=zipname)}
   InstallerSha256: {sha.upper()}
 ManifestType: installer
 ManifestVersion: {WINGET_SCHEMA}

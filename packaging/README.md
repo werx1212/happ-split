@@ -8,7 +8,7 @@
 | `happsplit-<v>-1.noarch.rpm` | релиз | `linux/build-rpm.sh` (проверка установки в контейнере Fedora) |
 | PKGBUILD, .SRCINFO, happsplit.install | артефакт `manifests/aur` | `packaging/make_manifests.py` из архива релиза (проверка `makepkg` и `pacman -U` в контейнере Arch) |
 | Cask `happ-split.rb` | артефакт `manifests/homebrew` | из `.dmg` (arm64 и Intel) |
-| Манифесты winget `werx1212.HappSplit` и `werx1212.HappSplit.Lite` | артефакт `manifests/winget` | из `HappSplit-Full.exe` и `HappSplit-Lite.exe` |
+| Манифесты winget `werx1212.HappSplit` и `werx1212.HappSplit.Lite` | артефакт `manifests/winget` | из `HappSplit-Full-win64.zip` и `HappSplit-Lite-win64.zip` (сборка папкой; обновляет winget) |
 
 Файлы раскладывает один скрипт `linux/pkg/stage.sh` для всех трёх форматов Linux, действия при установке
 и удалении — `linux/pkg/hooks.sh`. В пакетах `.rpm` и AUR лежит метка `/usr/local/lib/happsplit/packaged`:
