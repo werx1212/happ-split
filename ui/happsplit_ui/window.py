@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QF
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
                                QRadioButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
-from . import i18n, logo, presets, theme, transfer, update_ui
+from . import autoprofile, i18n, logo, presets, theme, transfer, update_ui
 from . import widgets as W
 from .backend import Prefs
 from .i18n import t
@@ -72,6 +72,20 @@ def explain(app, mode):
     if app.get("killswitch"):
         return t("Идёт через VPN. Если VPN упадёт, интернет у программы пропадёт (не уйдёт мимо VPN).")
     return t("Идёт через VPN. Если VPN упадёт, программа продолжит работать напрямую.")
+
+
+def auto_switched(prev, cur):
+    """Служба сама включила профиль после прошлого опроса? -> состояние автопрофиля или None."""
+    a = (cur or {}).get("auto") or {}
+    if prev is None or not a.get("switched") or not a.get("profile"):
+        return None
+    if ((prev.get("auto") or {}).get("time")) == a.get("time"):
+        return None
+    return a
+
+
+def auto_note(a):
+    return t("Сеть «{net}»: включён профиль «{name}»", net=a.get("label") or "?", name=a.get("profile"))
 
 
 # ---------- карточка программы ----------
@@ -255,6 +269,7 @@ class MainWindow(QWidget):
         self.cfg = self.load()
         self.saved = copy.deepcopy(self.cfg)
         self.status_data = None
+        self.prev_status = None
         self.applying = False
         self.pending = False
         self.last_error = None
@@ -899,8 +914,26 @@ class MainWindow(QWidget):
         for r in self.rows:
             r.set_activity((act or {}).get(r.app["path"]) if act is not None else None)
 
+    def adopt_auto(self, a):
+        """Служба переключила профиль при смене сети: показать новые настройки."""
+        old, new = self.saved, self.load()
+        try:
+            self.backend.after_auto_switch(old, new)
+        except Exception:  # noqa: BLE001
+            pass
+        if not self.is_dirty() and not self.applying:
+            self.cfg = new
+            self.saved = copy.deepcopy(new)
+            self.fill_all()
+        self.show_footer(auto_note(a))
+
     def show_status(self):
         s = self.status_data
+        a = auto_switched(self.prev_status, s)
+        if s:
+            self.prev_status = s
+        if a:
+            self.adopt_auto(a)
         self.st_dot.set_pulsing(False)
         if not s:
             kind, color, title, sub = "status-off", W.COLORS["faint"], t("Состояние неизвестно"), \
@@ -1094,6 +1127,8 @@ class Settings(QDialog):
         save.clicked.connect(self.on_save)
         delete.clicked.connect(self.on_delete)
         lay.addWidget(W.hbox(self.prof, load, save, delete, None))
+        if be.can_auto_profiles:
+            self.auto_section(lay)
 
         lay.addWidget(W.label(t("Файл настроек"), "h2"))
         lay.addWidget(W.label(t("Программы, сайты и профили одним файлом — чтобы перенести на другой компьютер, "
@@ -1107,6 +1142,102 @@ class Settings(QDialog):
         close.clicked.connect(self.accept)
         lay.addStretch(1)
         lay.addWidget(W.hbox(None, close))
+
+    # --- автопрофили ---
+    def auto_section(self, lay):
+        lay.addWidget(W.label(t("Профиль по сети"), "h2"))
+        about = W.label(t("Happ Split сам включит профиль, когда компьютер подключится к выбранной сети. "
+                          "Сеть узнаётся по роутеру. Ваши правки в той же сети не перетираются."), "muted", wrap=True)
+        about.setMinimumHeight(about.fontMetrics().lineSpacing() * 3 + 4)
+        lay.addWidget(about)
+        self.net = None
+        self.net_lbl = W.label(t("Текущая сеть: определяю…"), wrap=True)
+        lay.addWidget(self.net_lbl)
+        self.auto_list = QListWidget()
+        self.auto_list.setFixedHeight(64)
+        lay.addWidget(self.auto_list)
+        self.auto_prof = QComboBox()
+        self.auto_prof.setMinimumWidth(130)
+        self.bind_here = W.button(t("В этой сети"), None, t("Включать профиль в текущей сети"))
+        self.bind_here.clicked.connect(lambda: self.on_bind(here=True))
+        self.bind_other = W.button(t("В остальных сетях"), None, t("Включать профиль в сетях, которых нет в списке"))
+        self.bind_other.clicked.connect(lambda: self.on_bind(here=False))
+        unbind = W.button(t("Убрать"), "flat")
+        unbind.clicked.connect(self.on_unbind)
+        lay.addWidget(W.hbox(self.auto_prof, self.bind_here, self.bind_other, unbind, None))
+        self.fill_auto()
+
+        def got(net):
+            try:
+                self.net = None if isinstance(net, Exception) else net
+                self.net_lbl.setText(t("Текущая сеть: {net}", net=self.net_text(self.net)) if self.net else
+                                     t("Текущая сеть не определилась (нет роутера или нет связи)."))
+                self.fill_auto()
+            except RuntimeError:  # окно настроек уже закрыто
+                pass
+        run_async(self.win.backend.current_network, got)
+
+    @staticmethod
+    def net_text(net):
+        key = (net.get("key") or net.get("net") or "")[3:]
+        return f"«{net['label']}» ({t('роутер')} {key})" if net.get("label") else f"{t('роутер')} {key}"
+
+    def fill_auto(self):
+        auto = self.win.cfg.get("auto") or {}
+        self.auto_list.clear()
+        for r in auto.get("rules", []):
+            here = self.net and self.net.get("key") == r["net"]
+            it = QListWidgetItem(f"{self.net_text(r)} → {r['profile']}" + ("   ·   " + t("сейчас") if here else ""))
+            it.setData(Qt.UserRole, r["net"])
+            self.auto_list.addItem(it)
+        if auto.get("other"):
+            it = QListWidgetItem(f"{t('Остальные сети')} → {auto['other']['profile']}")
+            it.setData(Qt.UserRole, autoprofile.OTHER)
+            self.auto_list.addItem(it)
+        if not self.auto_list.count():
+            it = QListWidgetItem(t("Пока нет правил"))
+            it.setFlags(Qt.NoItemFlags)
+            self.auto_list.addItem(it)
+        cur = self.auto_prof.currentText()
+        self.auto_prof.clear()
+        names = self.win.backend.list_profiles()
+        self.auto_prof.addItems(names)
+        if cur in names:
+            self.auto_prof.setCurrentText(cur)
+        has = bool(names)
+        self.auto_prof.setPlaceholderText(t("сначала сохраните профиль") if not has else "")
+        self.bind_here.setEnabled(has and bool(self.net))
+        self.bind_other.setEnabled(has)
+
+    def on_bind(self, here):
+        name = self.auto_prof.currentText()
+        if not name or (here and not self.net):
+            return
+        be = self.win.backend
+        try:
+            prof = be.validate(autoprofile.strip(be.load_profile(name)))
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Happ Split", t("Профиль не загружен: {e}", e=e))
+            return
+        cfg = autoprofile.bind(self.win.cfg, self.net if here else None, name, prof)
+        if here:
+            # в этой сети профиль нужен уже сейчас
+            cfg = dict(prof, auto=cfg["auto"])
+            self.win.cfg = be.validate(cfg)
+            self.win.fill_all()
+        else:
+            self.win.cfg = be.validate(cfg)
+        self.win.changed()
+        self.fill_auto()
+
+    def on_unbind(self):
+        it = self.auto_list.currentItem()
+        key = it.data(Qt.UserRole) if it else None
+        if not key:
+            return
+        self.win.cfg = self.win.backend.validate(autoprofile.unbind(self.win.cfg, key))
+        self.win.changed()
+        self.fill_auto()
 
     def row(self, title, text, control):
         return W.hbox(W.vbox(W.label(title, "h2"), W.label(text, "muted", wrap=True), spacing=2), control, spacing=16)
@@ -1148,7 +1279,10 @@ class Settings(QDialog):
         if not name:
             return
         try:
-            self.win.cfg = self.win.backend.validate(self.win.backend.load_profile(name))
+            cfg = autoprofile.strip(self.win.backend.load_profile(name))
+            if self.win.cfg.get("auto"):
+                cfg["auto"] = self.win.cfg["auto"]  # правила автопрофилей не часть профиля
+            self.win.cfg = self.win.backend.validate(cfg)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Happ Split", t("Профиль не загружен: {e}", e=e))
             return
@@ -1159,10 +1293,16 @@ class Settings(QDialog):
         name, ok = QInputDialog.getText(self, t("Сохранить профиль"), t("Название:"), text=self.prof.currentText())
         if ok and name.strip():
             try:
-                self.win.backend.save_profile(name.strip(), self.win.cfg)
+                snap = autoprofile.strip(self.win.cfg)
+                self.win.backend.save_profile(name.strip(), snap)
+                self.win.cfg, changed = autoprofile.profile_saved(self.win.cfg, name.strip(), snap)
+                if changed:
+                    self.win.changed()
             except (OSError, ValueError) as e:
                 QMessageBox.warning(self, "Happ Split", str(e))
             self.fill_profiles()
+            if hasattr(self, "auto_list"):
+                self.fill_auto()
             self.prof.setCurrentText(name.strip())
 
     def on_delete(self):
@@ -1173,7 +1313,12 @@ class Settings(QDialog):
                 self.win.backend.delete_profile(name)
             except OSError as e:
                 QMessageBox.warning(self, "Happ Split", str(e))
+            self.win.cfg, changed = autoprofile.profile_deleted(self.win.cfg, name)
+            if changed:
+                self.win.changed()
             self.fill_profiles()
+            if hasattr(self, "auto_list"):
+                self.fill_auto()
 
     def on_export(self):
         path, _ = QFileDialog.getSaveFileName(self, t("Экспорт…"), "happsplit" + transfer.EXT,
@@ -1189,7 +1334,7 @@ class Settings(QDialog):
                 profiles[name] = be.load_profile(name)
             except (OSError, ValueError):
                 pass
-        bundle = transfer.build(self.win.cfg, profiles, self.win.prefs.data, be.platform, VERSION)
+        bundle = transfer.build(autoprofile.strip(self.win.cfg), profiles, self.win.prefs.data, be.platform, VERSION)
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(transfer.dump(bundle))
@@ -1220,7 +1365,10 @@ class Settings(QDialog):
         dlg = ImportDialog(self, bundle, report)
         if ask and not dlg.exec():
             return None
-        self.win.cfg = be.validate(transfer.merge(self.win.cfg, cfg, dlg.replace.isChecked()))
+        merged = transfer.merge(autoprofile.strip(self.win.cfg), cfg, dlg.replace.isChecked())
+        if self.win.cfg.get("auto"):
+            merged["auto"] = self.win.cfg["auto"]  # правила сетей этого компьютера остаются
+        self.win.cfg = be.validate(merged)
         if dlg.profiles.isChecked():
             have = set(be.list_profiles())
             for name, pcfg in bundle["profiles"].items():

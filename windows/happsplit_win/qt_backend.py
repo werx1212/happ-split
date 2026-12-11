@@ -40,6 +40,7 @@ class WindowsBackend(Backend):
     can_driver = HAS_DRIVER
     can_vpn_hosts = HAS_DRIVER  # без драйвера напрямую ничего не идёт — «через VPN» и так всё
     can_profiles = True
+    can_auto_profiles = True
     exe_filter = "Программы (*.exe)"
 
     can_update = getattr(sys, "frozen", False)  # из исходников обновлять нечего
@@ -96,7 +97,10 @@ class WindowsBackend(Backend):
             warns.append("Фоновая задача HappSplit давно не обновляла состояние — нажмите «Применить».")
         phys = st.get("phys") or {}
         return {"tun_up": st.get("tun_up"), "enabled": st.get("enabled", True), "rules_active": True,
-                "wan": phys.get("alias"), "ks_blocked": None, "warnings": warns}
+                "wan": phys.get("alias"), "ks_blocked": None, "warnings": warns, "auto": st.get("auto")}
+
+    def current_network(self):
+        return S.current_network((C.load_json(C.STATUS, {}) or {}).get("phys"))
 
     def check_ip(self):
         st = C.load_json(C.STATUS, {})

@@ -11,6 +11,7 @@ import time
 
 from . import config as C
 from . import plan as P
+from .config import AP
 
 CREATE_NO_WINDOW = 0x08000000
 log = logging.getLogger("happsplit")
@@ -58,6 +59,47 @@ def get_network(cfg):
                       "-ErrorAction SilentlyContinue | Select-Object IPAddress | ConvertTo-Json -Compress")
         net["phys"]["ip"] = ips[0]["IPAddress"] if ips else None
     return net
+
+
+def current_network(phys):
+    """Сеть по роутеру: {"key": "gw:<MAC шлюза>", "label": имя сети Windows} или None.
+    phys — физический интерфейс из get_network ({ifindex, gateway})."""
+    if not phys or not phys.get("gateway"):
+        return None
+    idx, gw = int(phys["ifindex"]), str(phys["gateway"])
+    if not re.match(r"^[0-9.]+$", gw):
+        return None
+    rows = ps_json(
+        f"$n = Get-NetNeighbor -InterfaceIndex {idx} -IPAddress '{gw}' -ErrorAction SilentlyContinue; "
+        f"if (-not $n -or $n.State -in 'Unreachable','Incomplete') {{ "
+        f"Test-Connection -ComputerName '{gw}' -Count 1 -Quiet -ErrorAction SilentlyContinue | Out-Null; "
+        f"$n = Get-NetNeighbor -InterfaceIndex {idx} -IPAddress '{gw}' -ErrorAction SilentlyContinue }}; "
+        f"$p = Get-NetConnectionProfile -InterfaceIndex {idx} -ErrorAction SilentlyContinue | Select-Object -First 1; "
+        "[pscustomobject]@{mac=$n.LinkLayerAddress; name=$p.Name} | ConvertTo-Json -Compress")
+    row = rows[0] if rows else {}
+    key = AP.net_key(row.get("mac"))
+    if not key:
+        return None
+    return {"key": key, "label": str(row.get("name") or phys.get("alias") or "")}
+
+
+def auto_step(cfg, phys, last):
+    """Автопрофиль при смене сети. last — (ifindex, шлюз, время) прошлой проверки.
+    -> (новое last, переключён ли конфиг)."""
+    if not cfg.get("auto") or not cfg["enabled"]:
+        return last, False
+    where = (phys or {}).get("ifindex"), (phys or {}).get("gateway")
+    if last and last[:2] == where and time.time() - last[2] < 60:
+        return last, False  # та же сеть: PowerShell раз в минуту, а не каждые 10 с
+    net = current_network(phys)
+    state, new = AP.decide(cfg, net, C.load_json(C.AUTO_STATE, {}))
+    if state is not None:
+        state.update(time=int(time.time()), switched=new is not None)
+        C.save_json(C.AUTO_STATE, state)
+    if new is not None:
+        log.info("сеть «%s»: профиль «%s»", AP.describe(net), state["profile"])
+        C.save_json(C.CFG, C.validate(new))
+    return (where[0], where[1], time.time()), new is not None
 
 
 def resolve_hosts(hosts, cache):
@@ -124,7 +166,8 @@ def sync(cfg, resolve=True):
 
     status = {"time": time.time(), "tun_up": net["tun"] is not None, "tun": net["tun_alias"],
               "phys": net["phys"], "ks_rules": len(rules), "routes": len(want),
-              "enabled": cfg["enabled"], "adapters": net["adapters"]}
+              "enabled": cfg["enabled"], "adapters": net["adapters"],
+              "auto": C.load_json(C.AUTO_STATE, None) if cfg.get("auto") else None}
     C.save_json(C.STATUS, status)
     return status
 
@@ -212,11 +255,18 @@ def remove_task():
 def service_loop():
     """Каждые 10 с проверяет сеть, каждые 2 мин переразрешает домены."""
     logging.basicConfig(filename=C.LOG, level=logging.INFO, format="%(asctime)s %(message)s")
-    last_resolve, last_mtime, driver = 0, None, None
+    last_resolve, last_mtime, driver, last_net = 0, None, None, None
     traffic = Traffic()
     while True:
         try:
             cfg = C.load_cfg()
+            try:
+                last_net, switched = auto_step(cfg, (C.load_json(C.STATUS, {}) or {}).get("phys"), last_net)
+            except Exception as e:  # noqa: BLE001
+                log.warning("автопрофиль: %s", e)
+                switched = False
+            if switched:
+                cfg = C.load_cfg()
             now = time.time()
             try:
                 mtime = os.path.getmtime(C.CFG)

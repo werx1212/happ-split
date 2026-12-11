@@ -17,6 +17,7 @@ class Backend:
     can_remember_password = False  # пароль спрашивает polkit (Linux); на Windows окно уже от администратора
     remember_password = False
     can_update = False          # умеет ставить обновления сама (см. updater.py)
+    can_auto_profiles = False   # автопрофили по сети (переключает служба, см. autoprofile.py)
     exe_filter = "Программы (*)"
 
     def load_cfg(self):
@@ -39,6 +40,13 @@ class Backend:
     def check_ip(self):
         """-> [{route, ip, country, error}] (блокирующий)."""
         raise NotImplementedError
+
+    def current_network(self):
+        """Текущая сеть для автопрофилей (блокирующий). -> {"key", "label"} или None."""
+        return None
+
+    def after_auto_switch(self, old_cfg, new_cfg):
+        """Служба сама включила другой профиль: доделать то, что делается от имени пользователя."""
 
     def menu_apps(self):
         """-> [(имя, ключ для конфига, значок QIcon или None, подпись)]."""

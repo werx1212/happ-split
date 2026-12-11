@@ -224,6 +224,36 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(st["wan"], "en0")
         self.assertTrue(any("системный прокси" in w for w in st["warnings"]))
 
+    def test_auto_profile(self):
+        home = "gw:aa:bb:cc:00:11:22"
+        cfg = C.validate(dict(CFG, auto={"rules": [{"net": home, "label": "Дом", "profile": "Дом",
+                                                     "cfg": {"mode": "direct", "socks_port": 1080}}]}))
+        self.assertEqual(cfg["auto"]["rules"][0]["cfg"]["socks_port"], 1080)
+        self.h.cfg = cfg
+        net = {"key": home, "label": "Дом"}
+        with mock.patch.object(H, "current_network", return_value=net) as cn, \
+                mock.patch.object(H, "find_socks", return_value=None), \
+                mock.patch.object(H, "system_proxy_ports", return_value=[]), \
+                mock.patch.object(H, "primary_interface", return_value="en0"):
+            self.h.auto_step()
+            self.assertEqual((self.h.cfg["mode"], self.h.cfg["auto"]), ("direct", cfg["auto"]))
+            self.assertEqual(C.load_json(os.path.join(self.dir, "config.json"))["mode"], "direct")
+            self.assertEqual(self.h.status()["auto"]["profile"], "Дом")
+            self.h.cfg = dict(self.h.cfg, mode="vpn")  # правка пользователя в той же сети
+            self.h.auto_checked = 0
+            self.h.auto_step()
+            self.assertEqual(self.h.cfg["mode"], "vpn")
+            self.assertEqual(cn.call_count, 2)
+            self.assertEqual(self.h.handle({"cmd": "network"})["network"], net)
+
+    def test_current_network(self):
+        scutil = "<dictionary> {\n  PrimaryInterface : en0\n  Router : 192.168.1.1\n}"
+        outs = {"arp": "? (192.168.1.1) at aa:bb:cc:0:11:22 on en0 ifscope [ethernet]",
+                "ipconfig": "  SSID : <redacted>\n", "networksetup": "Current Wi-Fi Network: Home\n"}
+        with mock.patch.object(H, "_scutil", return_value=scutil), \
+                mock.patch.object(H, "run", side_effect=lambda cmd, timeout=10: outs[cmd[0]]):
+            self.assertEqual(H.current_network(), {"key": "gw:aa:bb:cc:00:11:22", "label": "Home"})
+
 
 class BackendTest(unittest.TestCase):
     def test_file_to_key(self):

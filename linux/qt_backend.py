@@ -38,6 +38,7 @@ class LinuxBackend(Backend):
     can_profiles = True
     can_processes = True
     can_remember_password = True
+    can_auto_profiles = True
     exe_filter = "Все файлы (*)"
 
     def __init__(self):
@@ -69,6 +70,15 @@ class LinuxBackend(Backend):
             warns.append("Фоновая служба happsplitd не запущена — поддомены (*.example.com) работают с задержкой.")
         s["warnings"] = warns
         return s
+
+    def after_auto_switch(self, old_cfg, new_cfg):
+        common.sync_desktop_entries(old_cfg, new_cfg)  # ярлыки Flatpak, Snap и AppImage
+
+    def current_network(self):
+        try:
+            return json.loads(common.run_helper("network", timeout=15).stdout or "null")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return None
 
     def check_ip(self):
         return common.check_ip() or []

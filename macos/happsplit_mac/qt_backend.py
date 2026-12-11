@@ -56,6 +56,7 @@ class MacBackend(Backend):
     can_dns_vpn = True
     can_profiles = True
     can_socks_port = True
+    can_auto_profiles = True
     exe_filter = "Программы (*.app);;Все файлы (*)"
 
     can_update = getattr(sys, "frozen", False)  # обновляется собранное .app, не исходники
@@ -124,6 +125,12 @@ class MacBackend(Backend):
     def status(self):
         try:
             return self._call("status", timeout=10)["status"]
+        except (OSError, ValueError):
+            return None
+
+    def current_network(self):
+        try:
+            return self._call("network", timeout=20).get("network")
         except (OSError, ValueError):
             return None
 

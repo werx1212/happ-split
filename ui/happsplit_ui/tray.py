@@ -6,10 +6,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
-from . import i18n, logo, single, update_ui
+from . import autoprofile, i18n, logo, single, update_ui
 from .backend import Prefs
 from .i18n import t
-from .window import MainWindow, make_app, run_async
+from .window import MainWindow, auto_note, auto_switched, make_app, run_async
 
 
 class Tray:
@@ -23,6 +23,7 @@ class Tray:
         self.blocked_seen = None
         self.last_block_note = 0
         self.busy = False
+        self.known_cfg = None
 
         self.icon = QSystemTrayIcon(QIcon(logo.tray_pixmap(64, "off")))
         self.icon.setToolTip("Happ Split")
@@ -109,7 +110,11 @@ class Tray:
 
     def apply_profile(self, name):
         try:
-            cfg = self.backend.validate(self.backend.load_profile(name))
+            cfg = autoprofile.strip(self.backend.load_profile(name))
+            auto = self.current_cfg().get("auto")
+            if auto:
+                cfg["auto"] = auto  # правила автопрофилей не часть профиля
+            cfg = self.backend.validate(cfg)
         except Exception as e:  # noqa: BLE001
             self.notify("Happ Split", t("Профиль не загружен: {e}", e=e), True)
             return
@@ -162,8 +167,10 @@ class Tray:
         self.icon.setIcon(QIcon(logo.tray_pixmap(64, state)))
         self.icon.setToolTip("Happ Split — " + text)
         self.status_act.setText(text)
+        old_cfg = self.known_cfg
         try:
             cfg = self.current_cfg()
+            self.known_cfg = cfg
             self.enabled_act.setChecked(cfg.get("enabled", True))
             if cfg.get("mode") in self.mode_acts:
                 self.mode_acts[cfg["mode"]].setChecked(True)
@@ -171,6 +178,14 @@ class Tray:
             pass
 
         prev, self.state = self.state, s
+        a = auto_switched(prev, s)
+        if a:
+            self.notify("Happ Split", auto_note(a))
+            if self.window is None:  # окно, если открыто, само подхватит новый профиль
+                try:
+                    self.backend.after_auto_switch(old_cfg or {}, self.known_cfg or {})
+                except Exception:  # noqa: BLE001
+                    pass
         if prev is not None and s.get("enabled", True):
             if prev.get("tun_up") and not tun:
                 self.notify(t("Туннель Happ упал"), t("Приложения с kill switch остались без интернета, остальные "

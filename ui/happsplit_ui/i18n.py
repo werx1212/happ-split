@@ -300,4 +300,23 @@ EN = {
     "Обновление не установлено: {e}": "Update not installed: {e}",
     "Обновить до {v}": "Update to {v}",
     "Откройте меню значка → «Обновить».": "Open the tray menu → Update.",
+    # автопрофили по сети
+    "Сеть «{net}»: включён профиль «{name}»": "Network “{net}”: profile “{name}” is on",
+    "Профиль по сети": "Profile by network",
+    "Happ Split сам включит профиль, когда компьютер подключится к выбранной сети. Сеть узнаётся по роутеру. "
+    "Ваши правки в той же сети не перетираются.":
+        "Happ Split switches to the profile when the computer joins the chosen network. The network is recognized "
+        "by its router. Your edits on the same network are kept.",
+    "Текущая сеть: определяю…": "Current network: detecting…",
+    "Текущая сеть: {net}": "Current network: {net}",
+    "Текущая сеть не определилась (нет роутера или нет связи).": "Could not detect the current network (no router or offline).",
+    "В этой сети": "On this network",
+    "Включать профиль в текущей сети": "Use the profile on the current network",
+    "В остальных сетях": "On other networks",
+    "Включать профиль в сетях, которых нет в списке": "Use the profile on networks not in the list",
+    "роутер": "router",
+    "сейчас": "now",
+    "Остальные сети": "Other networks",
+    "Пока нет правил": "No rules yet",
+    "сначала сохраните профиль": "save a profile first",
 }

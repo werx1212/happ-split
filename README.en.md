@@ -35,6 +35,9 @@ The same Qt window on Linux and Windows:
   torrents direct.
 - **Sites and IPs direct or via VPN** (`example.com`, `*.example.com`, `1.2.3.4`, `1.2.3.0/24`). “Via VPN” beats
   program rules: e.g. the browser direct but chosen sites via VPN (preset “Foreign services via VPN”).
+- **Profile by network** (Settings): one profile at home, another on other networks. The network is recognized by
+  its router (gateway MAC); the Happ Split service switches profiles itself, with no password and no open window.
+  It switches only when the network changes, so your edits on the same network are kept.
 - **Traffic** chart for the last hour: via VPN vs direct.
 - Changes apply automatically. On Linux the password is asked every time unless
   *Settings → Remember password* is on (5 minutes).

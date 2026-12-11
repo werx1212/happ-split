@@ -107,5 +107,33 @@ class PlanTest(unittest.TestCase):
         self.assertIsNone(n["tun"])
 
 
+class AutoProfileTest(unittest.TestCase):
+    HOME = "gw:aa:bb:cc:00:11:22"
+
+    def test_service_switch(self):
+        import tempfile
+        from unittest import mock
+        from happsplit_win import system as S
+        d = tempfile.mkdtemp()
+        base = cfg(auto={"rules": [{"net": self.HOME, "label": "Дом", "profile": "Дом",
+                                    "cfg": {"mode": "vpn", "hosts": ["bank.ru"]}}]})
+        self.assertEqual(base["auto"]["rules"][0]["cfg"]["hosts"], ["bank.ru"])
+        phys = {"ifindex": 5, "gateway": "192.168.1.1", "alias": "Wi-Fi"}
+        with mock.patch.object(C, "CFG", os.path.join(d, "config.json")), \
+                mock.patch.object(C, "AUTO_STATE", os.path.join(d, "auto.json")), \
+                mock.patch.object(S, "current_network", return_value={"key": self.HOME, "label": "Дом"}) as cn:
+            last, switched = S.auto_step(base, phys, None)
+            self.assertTrue(switched)
+            saved = C.load_json(C.CFG)
+            self.assertEqual((saved["hosts"], saved["apps"], saved["auto"]), (["bank.ru"], [], base["auto"]))
+            # та же сеть в течение минуты — PowerShell не зовём
+            self.assertEqual(S.auto_step(C.validate(saved), phys, last), (last, False))
+            self.assertEqual(cn.call_count, 1)
+            # через минуту спросили снова, сеть та же — не переключаем
+            last2, switched = S.auto_step(C.validate(saved), phys, (5, "192.168.1.1", 0))
+            self.assertFalse(switched)
+            self.assertEqual(C.load_json(C.AUTO_STATE)["profile"], "Дом")
+
+
 if __name__ == "__main__":
     unittest.main()
