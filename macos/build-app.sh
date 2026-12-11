@@ -35,7 +35,7 @@ cp "$BUILD/sing-box-$SINGBOX_VER-darwin-$ARCH/sing-box" "$RES/sing-box"
 
 # root-хелпер — отдельный бинарник без Qt
 "$PY" -m PyInstaller --noconfirm --onefile --name org.happsplit.helper \
-    --distpath "$BUILD/helper" --workpath "$BUILD/work-helper" --specpath "$BUILD" \
+    --distpath "$BUILD/helper" --workpath "$BUILD/work-helper" --specpath "$BUILD" --paths ../ui --paths . \
     --exclude-module PySide6 --exclude-module shiboken6 --exclude-module tkinter helper_main.py
 cp "$BUILD/helper/org.happsplit.helper" "$RES/"
 cp org.happsplit.helper.plist install-helper.sh "$RES/"

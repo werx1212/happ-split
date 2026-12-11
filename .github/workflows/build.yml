@@ -101,7 +101,7 @@ jobs:
         run: python tests/integration_windows.py
       - name: Сборка запускателя «только с VPN»
         working-directory: windows
-        run: pyinstaller --onefile --noconsole --name HappSplit-Launch --icon happsplit.ico --exclude-module pydivert --exclude-module tkinter --exclude-module PySide6 --exclude-module shiboken6 launch.py
+        run: pyinstaller --onefile --noconsole --name HappSplit-Launch --paths ../ui --icon happsplit.ico --exclude-module pydivert --exclude-module tkinter --exclude-module PySide6 --exclude-module shiboken6 launch.py
       - name: Проверка «только с VPN» на настоящей Windows (IFEO)
         working-directory: windows
         run: python tests/integration_launcher.py

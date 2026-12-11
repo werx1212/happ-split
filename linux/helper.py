@@ -12,6 +12,7 @@
   check-host <хост>     проверить хост (для окна настройки)
   check                 внешний IP для каждого маршрута (без root, запрос к cloudflare.com/cdn-cgi/trace)
   myip                  (служебная) внешний IP текущего процесса в JSON
+  network               текущая сеть (по роутеру) для автопрофилей, в JSON
   group-of <path>       (служебная) какая группа у приложения — для скрипта launch
   update <папка> <файл> (root) поставить скачанное окном обновление (подпись проверяется заново)
 """
@@ -28,6 +29,16 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+
+# общая логика автопрофилей (happsplit_ui/autoprofile.py, без Qt): при установке лежит рядом,
+# в исходниках — в ../ui
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (_HERE, os.path.join(_HERE, "..", "ui")):
+    if os.path.isfile(os.path.join(_p, "happsplit_ui", "autoprofile.py")):
+        if _p not in sys.path:
+            sys.path.insert(0, _p)
+        break
+from happsplit_ui import autoprofile as AP  # noqa: E402
 
 ETC = "/etc/happsplit"
 CFG = ETC + "/config.json"
@@ -222,6 +233,9 @@ def validate(cfg):
         if h not in vpn_hosts and h not in hosts:
             vpn_hosts.append(h)
     out["vpn_hosts"] = vpn_hosts
+    auto = AP.clean(cfg.get("auto"), validate)
+    if auto:
+        out["auto"] = auto
     return out
 
 
@@ -239,6 +253,59 @@ def detect_wan(tun):
             if best is None or r.get("metric", 0) < best.get("metric", 0):
                 best = r
     return (best["dev"], best["gateway"]) if best else (None, None)
+
+
+def current_network(tun):
+    """Сеть по роутеру: {"key": "gw:<MAC шлюза>", "label": имя подключения, "iface"} или None."""
+    wan, gw = detect_wan(tun)
+    if not wan or not gw:
+        return None
+    mac = None
+    for attempt in range(3):
+        try:
+            mac = AP.mac_from_ip_neigh(run(["ip", "-j", "neigh", "show", gw, "dev", wan], check=False).stdout)
+        except OSError:
+            return None
+        if mac or attempt == 2:
+            break
+        try:  # шлюза нет в таблице соседей: пакет на него заставит систему спросить его MAC
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"", (gw, 9))
+        except OSError:
+            pass
+        __import__("time").sleep(0.4)
+    key = AP.net_key(mac)
+    if not key:
+        return None
+    label = wan
+    try:
+        for line in run(["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active"], check=False) \
+                .stdout.splitlines():
+            name, _, dev = line.rpartition(":")
+            if dev == wan and name:
+                label = name.replace("\\:", ":")
+                break
+    except OSError:
+        pass
+    return {"key": key, "label": label, "iface": wan}
+
+
+AUTO_STATE = STATE + "/auto.json"
+
+
+def auto_step(cfg):
+    """Автопрофиль при смене сети. -> новый конфиг (переключить) или None."""
+    if not cfg.get("auto") or not cfg["enabled"]:
+        return None
+    net = current_network(cfg["tun"])
+    state, new = AP.decide(cfg, net, load_json(AUTO_STATE, {}))
+    if state is not None:
+        state["time"] = int(__import__("time").time())
+        state["switched"] = new is not None
+        save_json(AUTO_STATE, state)
+    if new is not None:
+        print(f"Сеть «{AP.describe(net)}»: включаю профиль «{state['profile']}».")
+    return new
 
 
 def resolve_hosts(hosts, offline=False, cache_name="resolved.json"):
@@ -568,6 +635,16 @@ def refresh(offline=False):
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         # испорченный конфиг: оставляем действующие правила как есть
         die(f"конфиг {CFG} не прошёл проверку ({e}); правила не менялись")
+    try:
+        new = auto_step(cfg)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"Автопрофиль: {e}", file=sys.stderr)
+        new = None
+    if new is not None:
+        tmp = STATE + "/auto-config.json"
+        save_json(tmp, new, mode=0o600)
+        apply(tmp)  # обёртки программ профиля, сохранение и правила (сеть уже отмечена — без повтора)
+        return
     for p in load_json(STATE + "/wrapped.json", []):
         if not is_our_wrapper(p) and os.path.lexists(p):
             try:
@@ -761,6 +838,7 @@ def status():
         "ks_blocked": stats.get("ks_blocked"),
         "dyn_hosts": stats.get("dyn_hosts"),
         "daemon": bool(stats) and abs(stats.get("time", 0) - __import__("time").time()) < 30,
+        "auto": load_json(AUTO_STATE, None) if cfg.get("auto") else None,
     }, ensure_ascii=False))
 
 
@@ -842,6 +920,10 @@ def main():
         check()
     elif cmd == "myip":
         myip()
+    elif cmd == "network":
+        cfg = load_json(CFG, DEFAULT_CFG) or DEFAULT_CFG
+        print(json.dumps(current_network(cfg.get("tun", "happ-xray") if IFACE_RE.match(str(cfg.get("tun"))) else
+                                         "happ-xray"), ensure_ascii=False))
     elif cmd == "group-of" and len(a) == 2:
         group_of(a[1])
     elif cmd == "update" and len(a) == 3:

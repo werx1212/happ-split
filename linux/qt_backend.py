@@ -31,6 +31,29 @@ def _qicon(gicon):
     return None
 
 
+def _out(cmd, timeout=2):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _focused_pid():
+    from happsplit_ui import focus as F
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        try:
+            return int(json.loads(_out(["hyprctl", "activewindow", "-j"]) or "{}").get("pid") or 0) or None
+        except (ValueError, TypeError):
+            return None
+    if os.environ.get("SWAYSOCK"):
+        try:
+            return F.sway_focused_pid(json.loads(_out(["swaymsg", "-t", "get_tree"]) or "{}"))
+        except ValueError:
+            return None
+    if not os.environ.get("DISPLAY"):
+        return None
+    wid = F.xprop_window(_out(["xprop", "-root", "-notype", "_NET_ACTIVE_WINDOW"]))
+    return F.xprop_pid(_out(["xprop", "-id", wid, "-notype", "_NET_WM_PID"])) if wid else None
 def _route_dev(ip):
     """Через какой интерфейс система отправит пакет на адрес (без меток Happ Split)."""
     try:
@@ -48,6 +71,8 @@ class LinuxBackend(Backend):
     can_profiles = True
     can_processes = True
     can_remember_password = True
+    can_focus_route = True
+    can_auto_profiles = True
     exe_filter = "Все файлы (*)"
 
     def __init__(self):
@@ -79,6 +104,40 @@ class LinuxBackend(Backend):
             warns.append("Фоновая служба happsplitd не запущена — поддомены (*.example.com) работают с задержкой.")
         s["warnings"] = warns
         return s
+
+    def focused_app(self, cfg):
+        """Окно в фокусе: Hyprland, sway или X11 (и программы XWayland). В GNOME и KDE на Wayland окна
+        Wayland не узнать — тогда None."""
+        from happsplit_ui import focus as F
+        pid = _focused_pid()
+        if not pid or pid == os.getpid():
+            return None
+        try:
+            with open(f"/proc/{pid}/cgroup") as f:
+                sl = F.slice_of(f.read())
+        except OSError:
+            return None
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                m = re.search(rb"(?:^|\0)HAPPSPLIT_APP=([^\0]*)", f.read())
+            key = m.group(1).decode(errors="replace") if m else None
+        except OSError:
+            key = None
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                comm = f.read().strip()
+        except OSError:
+            comm = None
+        route, app = F.route_for(cfg, key, sl)
+        return {"route": route, "name": F.display_name(key, app, comm)}
+    def after_auto_switch(self, old_cfg, new_cfg):
+        common.sync_desktop_entries(old_cfg, new_cfg)  # ярлыки Flatpak, Snap и AppImage
+
+    def current_network(self):
+        try:
+            return json.loads(common.run_helper("network", timeout=15).stdout or "null")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return None
 
     def check_ip(self):
         return common.check_ip() or []
