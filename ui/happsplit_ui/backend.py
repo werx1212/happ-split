@@ -48,6 +48,11 @@ class Backend:
     def after_auto_switch(self, old_cfg, new_cfg):
         """Служба сама включила другой профиль: доделать то, что делается от имени пользователя."""
 
+    def dns_paths(self, cfg):
+        """Куда система шлёт запросы DNS и идут ли они через туннель (блокирующий, без сторонних сервисов).
+        -> {"servers": [{ip, iface, tunnel: True/False/None}], "redirect": адрес или None} или None."""
+        return None
+
     def menu_apps(self):
         """-> [(имя, ключ для конфига, значок QIcon или None, подпись)]."""
         return []

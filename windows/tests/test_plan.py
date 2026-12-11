@@ -135,5 +135,18 @@ class AutoProfileTest(unittest.TestCase):
             self.assertEqual(C.load_json(C.AUTO_STATE)["profile"], "Дом")
 
 
+class DnsPathsTest(unittest.TestCase):
+    def test_paths(self):
+        rows = [{"InterfaceAlias": "Wi-Fi", "ServerAddresses": ["192.168.1.1", "fec0:0:0:ffff::1"]},
+                {"InterfaceAlias": "happ-tun", "ServerAddresses": "10.10.0.1"},
+                {"InterfaceAlias": "Loopback Pseudo-Interface 1", "ServerAddresses": ["127.0.0.1"]}]
+        out = P.dns_paths(rows, "happ-tun", cfg(), True)["servers"]
+        self.assertEqual([(s["ip"], s["tunnel"]) for s in out], [("192.168.1.1", False), ("10.10.0.1", True)])
+        out = P.dns_paths(rows, "happ-tun", cfg(mode="direct"), True)["servers"]
+        self.assertFalse(any(s["tunnel"] for s in out))
+        out = P.dns_paths(rows, "happ-tun", cfg(), False)["servers"]
+        self.assertFalse(any(s["tunnel"] for s in out))
+
+
 if __name__ == "__main__":
     unittest.main()

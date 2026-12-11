@@ -161,6 +161,40 @@ class WindowTest(unittest.TestCase):
         w.chart.set_points([(0, 100, 50), (60, 2000, 10)])
         w.chart.grab()
 
+    def pump(self, cond, sec=5):
+        import time
+        from PySide6.QtCore import QCoreApplication
+        end = time.time() + sec
+        while time.time() < end and not cond():
+            QCoreApplication.processEvents()
+            time.sleep(0.02)
+
+    def test_site_check(self):
+        from unittest import mock
+        w = self.w
+        w.cfg["vpn_hosts"] = ["*.example.com"]
+        res = {"host": "www.example.com", "ok": True, "ms": 120, "code": 200, "ips": ["9.9.9.9"], "error": None}
+        with mock.patch.object(window.netcheck, "probe_site", lambda h: dict(res, host=h)):
+            w.site_in.setText("https://WWW.Example.com/path")
+            w.on_site_check()
+            self.pump(lambda: "проверяю" not in w.site_results.item(0).text())
+        text = w.site_results.item(0).text()
+        self.assertIn("www.example.com: открывается, 120 мс", text)
+        self.assertIn("через VPN, правило «*.example.com»", text)
+        self.assertEqual(w.site_in.text(), "")
+
+    def test_leak_dialog(self):
+        from unittest import mock
+        self.be.dns_paths = lambda cfg: {"servers": [{"ip": "192.168.1.1", "iface": "wlan0", "tunnel": False}]}
+        with mock.patch.object(window.netcheck, "ipv6_check", lambda get: {"has": False}):
+            d = window.LeakDialog(self.w)
+            self.pump(lambda: d.report is not None)
+        self.assertEqual(d.rows["dns"][0].text(), "Утечка")
+        self.assertIn("192.168.1.1 (wlan0)", d.rows["dns"][1].text())
+        self.assertEqual(d.rows["ipv6"][0].text(), "Всё в порядке")
+        self.assertEqual(d.rows["ip"][0].text(), "Всё в порядке")
+        d.reject()
+
     def test_switch_stays_in_place(self):
         """Анимация переключателя не должна двигать сам виджет (свойство pos у QWidget)."""
         import time

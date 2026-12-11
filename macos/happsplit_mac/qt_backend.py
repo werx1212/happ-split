@@ -140,6 +140,23 @@ class MacBackend(Backend):
         except (OSError, ValueError) as e:
             return [{"route": "Через VPN", "error": str(e)}]
 
+    def dns_paths(self, cfg):
+        """sing-box перехватывает все запросы DNS (hijack-dns) и шлёт их на 1.1.1.1: через Happ, если
+        включено «DNS через VPN», иначе напрямую. Без sing-box — системные серверы, мимо Happ."""
+        import re
+        st = self.status() or {}
+        cfg = C.validate(cfg)
+        if st.get("enabled") and st.get("rules_active"):
+            if cfg.get("dns_vpn", True) and st.get("tun_up"):
+                return {"servers": [], "redirect": "1.1.1.1"}
+            return {"servers": [{"ip": "1.1.1.1", "iface": "sing-box", "tunnel": False}], "redirect": None}
+        try:
+            out = subprocess.run(["scutil", "--dns"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        ips = list(dict.fromkeys(re.findall(r"nameserver\[\d+\]\s*:\s*(\S+)", out)))
+        return {"servers": [{"ip": ip, "iface": "", "tunnel": False} for ip in ips], "redirect": None}
+
     def traffic(self):
         try:
             return [tuple(x) for x in self._call("traffic", timeout=5)["traffic"]]

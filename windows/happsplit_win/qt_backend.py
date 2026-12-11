@@ -109,6 +109,15 @@ class WindowsBackend(Backend):
         direct = dict(trace(phys_ip) if phys_ip else {"error": "сеть не найдена"}, route="Напрямую")
         return [vpn, direct]
 
+    def dns_paths(self, cfg):
+        from . import plan as P
+        st = C.load_json(C.STATUS, {})
+        rows = S.ps_json("Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | "
+                         "ForEach-Object { Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex "
+                         "-ErrorAction SilentlyContinue } | Where-Object { $_.ServerAddresses } | "
+                         "Select-Object InterfaceAlias, ServerAddresses | ConvertTo-Json -Compress")
+        return P.dns_paths(rows, st.get("tun"), C.validate(cfg), bool(st.get("tun_up")))
+
     # --- программы из меню «Пуск» ---
     def _scan(self):
         if self._menu is not None:

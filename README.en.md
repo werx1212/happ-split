@@ -27,6 +27,9 @@ The same Qt window on Linux and Windows:
 
 - **Status card** — “VPN is on / off”, a master switch and **Check IP** with country flags
   (via Cloudflare trace — Happ often routes “what is my IP” sites directly).
+- **Leaks** — one button checks whether DNS and IPv6 bypass the VPN. DNS is checked without third-party
+  services (system settings and routes); an optional *Detailed DNS test* asks bash.ws.
+- **Check a site** (Sites & IPs tab) — whether a site opens and which route it takes under your rules.
 - **Mode** for all other apps: *All via VPN* or *All direct*.
 - **App cards** with an icon, route (*Follow mode / Via VPN / Direct*), **Kill switch** and **VPN only**
   toggles, a plain-language note about what happens if the VPN drops, live activity (running, connections)

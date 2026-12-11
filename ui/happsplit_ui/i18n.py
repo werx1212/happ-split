@@ -319,4 +319,76 @@ EN = {
     "Остальные сети": "Other networks",
     "Пока нет правил": "No rules yet",
     "сначала сохраните профиль": "save a profile first",
+    # проверка утечек и сайтов
+    "Утечки": "Leaks",
+    "Проверить утечки": "Check for leaks",
+    "Проверить, не уходят ли DNS и IPv6 мимо VPN": "Check whether DNS and IPv6 bypass the VPN",
+    "Проверка утечек": "Leak test",
+    "Проверяет, не уходит ли что-то мимо VPN. Проверка идёт маршрутом остальных программ (по режиму).":
+        "Checks whether anything bypasses the VPN. The test uses the route of other apps (the mode).",
+    "Внешний IP": "External IP",
+    "Всё в порядке": "OK",
+    "Внимание": "Warning",
+    "Утечка": "Leak",
+    "Неизвестно": "Unknown",
+    "Внешний IP узнать не удалось.": "Could not get the external IP.",
+    "Подробная проверка DNS…": "Detailed DNS test…",
+    "Узнать, какие DNS-серверы на самом деле видят ваши запросы. Обращается к стороннему сервису bash.ws "
+    "(как dnsleaktest.com).":
+        "Find out which DNS servers actually see your queries. Uses the third-party service bash.ws "
+        "(like dnsleaktest.com).",
+    "Проверить снова": "Check again",
+    "Спрашиваю bash.ws…": "Asking bash.ws…",
+    "Проверка не удалась: {e}": "Check failed: {e}",
+    "IPv6 нет: по нему ничего не уходит.": "No IPv6: nothing leaks over it.",
+    "IPv6 идёт мимо VPN: адрес {ip} виден из страны {country}.": "IPv6 bypasses the VPN: {ip} is seen from {country}.",
+    "IPv6 идёт через VPN ({ip}).": "IPv6 goes via the VPN ({ip}).",
+    "IPv6 работает ({ip}, страна {country}). Определить маршрут не удалось: страны VPN и провайдера совпадают "
+    "или неизвестны.":
+        "IPv6 works ({ip}, {country}). Could not tell the route: the VPN and ISP countries match or are unknown.",
+    "На этой системе DNS-серверы не определить. Нажмите «Подробная проверка».":
+        "Cannot find the DNS servers on this system. Click “Detailed DNS test”.",
+    "Все запросы DNS перехватываются и идут через VPN на {server}.": "All DNS queries are intercepted and go via the VPN to {server}.",
+    "DNS-серверы не найдены.": "No DNS servers found.",
+    "Утечка DNS: запросы идут мимо VPN на {names}. Провайдер или роутер видят, какие сайты вы открываете.":
+        "DNS leak: queries bypass the VPN to {names}. Your ISP or router sees which sites you open.",
+    "Маршрут до DNS-серверов не определить: {names}.": "Cannot tell the route to the DNS servers: {names}.",
+    "DNS идёт через VPN ({names}).": "DNS goes via the VPN ({names}).",
+    "Проверка через bash.ws не удалась: {why}": "bash.ws test failed: {why}",
+    "DNS-серверы не определились.": "DNS servers were not detected.",
+    "Утечка DNS: имена сайтов разрешает {names}. Провайдер видит, какие сайты вы открываете.":
+        "DNS leak: site names are resolved by {names}. Your ISP sees which sites you open.",
+    "DNS-серверы: {names}.": "DNS servers: {names}.",
+    " Настройка «DNS через VPN» выключена.": " The “DNS via VPN” setting is off.",
+    "Проверить сайт": "Check a site",
+    "Открывается ли сайт с этого компьютера и каким маршрутом он пойдёт по вашим правилам.":
+        "Whether a site opens from this computer and which route it takes under your rules.",
+    "например, youtube.com": "e.g. youtube.com",
+    "Проверить": "Check",
+    "Не похоже на адрес сайта: {v}": "Doesn't look like a site address: {v}",
+    "{host}: проверяю…": "{host}: checking…",
+    "✓ {host}: открывается, {ms} мс": "✓ {host}: opens, {ms} ms",
+    "✕ {host}: не открывается ({why})": "✕ {host}: does not open ({why})",
+    "{way}, правило «{rule}» в «Сайты и IP»": "{way}, rule “{rule}” in Sites & IPs",
+    "{way} по режиму; программы со своим маршрутом — по нему": "{way} by mode; apps with their own route use it",
+    "Адреса: {ips}": "Addresses: {ips}",
+    "Сам Happ по своим правилам может пустить сайт напрямую (например, сайты вашей страны).":
+        "Happ itself may send the site direct by its own rules (for example, sites of your country).",
+    "Маршрут": "Route",
+    "домен не найден (DNS)": "domain not found (DNS)",
+    "нет ответа (тайм-аут)": "no response (timeout)",
+    "нет ответа": "no response",
+    "соединение сброшено (похоже на блокировку)": "connection reset (looks like blocking)",
+    "соединение отклонено": "connection refused",
+    "чужой сертификат (подмена или блокировка)": "wrong certificate (spoofing or blocking)",
+    "ошибка TLS (похоже на блокировку)": "TLS error (looks like blocking)",
+    "сеть недоступна": "network unreachable",
+    "Запросы DNS уходят на публичный DNS в стране провайдера ({names}): возможно, мимо VPN. Провайдер видит, к "
+    "какому DNS вы обращаетесь, но не что спрашиваете, если DNS шифрованный.":
+        "DNS queries go to a public DNS in your ISP's country ({names}), possibly bypassing the VPN. Your ISP sees "
+        "which DNS you use, but not what you ask if the DNS is encrypted.",
+    "DNS-серверы ({names}) не из сети VPN. Если это ваш провайдер, это утечка: провайдер видит, какие сайты вы "
+    "открываете.":
+        "The DNS servers ({names}) are not in the VPN network. If this is your ISP, it is a leak: your ISP sees "
+        "which sites you open.",
 }

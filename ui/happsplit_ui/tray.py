@@ -48,6 +48,7 @@ class Tray:
         self.prof_menu = self.menu.addMenu(t("Профиль"))
         self.menu.aboutToShow.connect(self.fill_profiles)
         self.menu.addAction(t("Проверить IP"), self.check_ip)
+        self.menu.addAction(t("Проверить утечки"), self.check_leaks)
         self.upd = update_ui.controller(backend)
         self.upd_act = self.menu.addAction("", self.upd.install)
         self.upd_act.setVisible(False)
@@ -81,6 +82,10 @@ class Tray:
         self.window.showNormal()
         self.window.raise_()
         self.window.activateWindow()
+
+    def check_leaks(self):
+        self.open_window()
+        self.window.show_leaks()
 
     def quit(self):
         self.icon.hide()
