@@ -29,6 +29,9 @@ The same Qt window on Linux and Windows:
   (via Cloudflare trace — Happ often routes “what is my IP” sites directly).
 - **Tray icon shows the active window's route**: green dot when it goes via the VPN, grey dot when direct; the whole icon is grey when the VPN is off. Linux: X11,
   Hyprland, sway and XWayland apps (needs `xprop`); native Wayland windows in GNOME and KDE are not detected.
+- **Leaks** — one button checks whether DNS and IPv6 bypass the VPN. DNS is checked without third-party
+  services (system settings and routes); an optional *Detailed DNS test* asks bash.ws.
+- **Check a site** (Sites & IPs tab) — whether a site opens and which route it takes under your rules.
 - **Mode** for all other apps: *All via VPN* or *All direct*.
 - **App cards** with an icon, route (*Follow mode / Via VPN / Direct*), **Kill switch** and **VPN only**
   toggles, a plain-language note about what happens if the VPN drops, live activity (running, connections)
@@ -37,6 +40,9 @@ The same Qt window on Linux and Windows:
   torrents direct.
 - **Sites and IPs direct or via VPN** (`example.com`, `*.example.com`, `1.2.3.4`, `1.2.3.0/24`). “Via VPN” beats
   program rules: e.g. the browser direct but chosen sites via VPN (preset “Foreign services via VPN”).
+- **Profile by network** (Settings): one profile at home, another on other networks. The network is recognized by
+  its router (gateway MAC); the Happ Split service switches profiles itself, with no password and no open window.
+  It switches only when the network changes, so your edits on the same network are kept.
 - **Traffic** chart for the last hour: via VPN vs direct.
 - Changes apply automatically. On Linux the password is asked every time unless
   *Settings → Remember password* is on (5 minutes).

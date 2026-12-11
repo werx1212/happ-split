@@ -6,10 +6,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
-from . import i18n, logo, single, update_ui
+from . import autoprofile, i18n, logo, single, update_ui
 from .backend import Prefs
 from .i18n import t
-from .window import MainWindow, make_app, run_async
+from .window import MainWindow, auto_note, auto_switched, make_app, run_async
 
 
 FOCUS_EVERY_MS = 1500
@@ -35,6 +35,7 @@ class Tray:
         self.focus = None          # маршрут активного окна: {"route", "name"} или None
         self.focus_busy = False
         self.focus_cfg = None
+        self.known_cfg = None
 
         self.icon = QSystemTrayIcon(QIcon(logo.tray_pixmap(64, "off")))
         self.icon.setToolTip("Happ Split")
@@ -59,6 +60,7 @@ class Tray:
         self.prof_menu = self.menu.addMenu(t("Профиль"))
         self.menu.aboutToShow.connect(self.fill_profiles)
         self.menu.addAction(t("Проверить IP"), self.check_ip)
+        self.menu.addAction(t("Проверить утечки"), self.check_leaks)
         self.upd = update_ui.controller(backend)
         self.upd_act = self.menu.addAction("", self.upd.install)
         self.upd_act.setVisible(False)
@@ -97,6 +99,10 @@ class Tray:
         self.window.raise_()
         self.window.activateWindow()
 
+    def check_leaks(self):
+        self.open_window()
+        self.window.show_leaks()
+
     def quit(self):
         self.icon.hide()
         from PySide6.QtWidgets import QApplication
@@ -125,7 +131,11 @@ class Tray:
 
     def apply_profile(self, name):
         try:
-            cfg = self.backend.validate(self.backend.load_profile(name))
+            cfg = autoprofile.strip(self.backend.load_profile(name))
+            auto = self.current_cfg().get("auto")
+            if auto:
+                cfg["auto"] = auto  # правила автопрофилей не часть профиля
+            cfg = self.backend.validate(cfg)
         except Exception as e:  # noqa: BLE001
             self.notify("Happ Split", t("Профиль не загружен: {e}", e=e), True)
             return
@@ -178,9 +188,10 @@ class Tray:
         self.base_state, self.base_text = state, text
         self.status_act.setText(text)
         self.prefs = Prefs()  # настройку значка могли поменять в окне
+        old_cfg = self.known_cfg
         try:
             cfg = self.current_cfg()
-            self.focus_cfg = cfg
+            self.focus_cfg = self.known_cfg = cfg
             self.enabled_act.setChecked(cfg.get("enabled", True))
             if cfg.get("mode") in self.mode_acts:
                 self.mode_acts[cfg["mode"]].setChecked(True)
@@ -189,6 +200,14 @@ class Tray:
 
         prev, self.state = self.state, s
         self.draw_icon()
+        a = auto_switched(prev, s)
+        if a:
+            self.notify("Happ Split", auto_note(a))
+            if self.window is None:  # окно, если открыто, само подхватит новый профиль
+                try:
+                    self.backend.after_auto_switch(old_cfg or {}, self.known_cfg or {})
+                except Exception:  # noqa: BLE001
+                    pass
         if prev is not None and s.get("enabled", True):
             if prev.get("tun_up") and not tun:
                 self.notify(t("Туннель Happ упал"), t("Приложения с kill switch остались без интернета, остальные "

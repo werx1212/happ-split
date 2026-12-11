@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QF
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSpinBox,
                                QRadioButton, QTabWidget, QVBoxLayout, QWidget, QCheckBox)
 
-from . import i18n, logo, presets, theme, transfer, update_ui
+from . import autoprofile, i18n, logo, netcheck, presets, theme, transfer, update_ui
 from . import widgets as W
 from .backend import Prefs
 from .i18n import t
@@ -72,6 +72,20 @@ def explain(app, mode):
     if app.get("killswitch"):
         return t("Идёт через VPN. Если VPN упадёт, интернет у программы пропадёт (не уйдёт мимо VPN).")
     return t("Идёт через VPN. Если VPN упадёт, программа продолжит работать напрямую.")
+
+
+def auto_switched(prev, cur):
+    """Служба сама включила профиль после прошлого опроса? -> состояние автопрофиля или None."""
+    a = (cur or {}).get("auto") or {}
+    if prev is None or not a.get("switched") or not a.get("profile"):
+        return None
+    if ((prev.get("auto") or {}).get("time")) == a.get("time"):
+        return None
+    return a
+
+
+def auto_note(a):
+    return t("Сеть «{net}»: включён профиль «{name}»", net=a.get("label") or "?", name=a.get("profile"))
 
 
 # ---------- карточка программы ----------
@@ -255,6 +269,7 @@ class MainWindow(QWidget):
         self.cfg = self.load()
         self.saved = copy.deepcopy(self.cfg)
         self.status_data = None
+        self.prev_status = None
         self.applying = False
         self.pending = False
         self.last_error = None
@@ -337,7 +352,10 @@ class MainWindow(QWidget):
         self.enabled.toggled.connect(self.on_enabled)
         self.check_b = W.button(t("Проверить IP"), None, t("Показать внешний IP через VPN и напрямую"))
         self.check_b.clicked.connect(self.on_check)
-        right = W.vbox(W.hbox(W.label("Happ Split", "muted"), self.enabled, spacing=6), self.check_b, spacing=8)
+        self.leaks_b = W.button(t("Утечки"), None, t("Проверить, не уходят ли DNS и IPv6 мимо VPN"))
+        self.leaks_b.clicked.connect(self.show_leaks)
+        right = W.vbox(W.hbox(W.label("Happ Split", "muted"), self.enabled, spacing=6),
+                       W.hbox(self.check_b, self.leaks_b, spacing=6), spacing=8)
         lay = QHBoxLayout(self.st_card)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(14)
@@ -639,6 +657,24 @@ class MainWindow(QWidget):
         rm = W.button(t("Убрать выбранное"))
         rm.clicked.connect(self.remove_host)
         lay.addWidget(W.hbox(None, self.host_switch, rm))
+
+        lay.addWidget(W.label(t("Проверить сайт"), "h2"))
+        lay.addWidget(W.label(t("Открывается ли сайт с этого компьютера и каким маршрутом он пойдёт по вашим правилам."),
+                              "muted", wrap=True))
+        self.site_in = QLineEdit()
+        self.site_in.setPlaceholderText(t("например, youtube.com"))
+        self.site_in.returnPressed.connect(self.on_site_check)
+        self.site_b = W.button(t("Проверить"))
+        self.site_b.clicked.connect(self.on_site_check)
+        row2 = QHBoxLayout()
+        row2.addWidget(self.site_in, 1)
+        row2.addWidget(self.site_b)
+        lay.addLayout(row2)
+        self.site_results = QListWidget()
+        self.site_results.setWordWrap(True)
+        self.site_results.setMaximumHeight(120)
+        self.site_results.hide()
+        lay.addWidget(self.site_results)
         return page
 
     HOST_LISTS = (("hosts", "напрямую"), ("vpn_hosts", "через VPN"))
@@ -700,8 +736,47 @@ class MainWindow(QWidget):
         m = QMenu(self)
         if self.backend.can_vpn_hosts:
             m.addAction(t("Поменять маршрут"), self.switch_hosts)
+        m.addAction(t("Проверить сайт"), self.check_selected_hosts)
         m.addAction(t("Убрать"), self.remove_host)
         m.exec(self.hosts_list.viewport().mapToGlobal(pos))
+
+    def check_selected_hosts(self):
+        for _key, h in self.selected_hosts()[:5]:
+            if "/" not in h:  # подсеть не проверить
+                self.check_site(h.removeprefix("*."))
+
+    def on_site_check(self):
+        v = self.site_in.text().strip()
+        if v:
+            self.check_site(v)
+
+    def check_site(self, value):
+        """Открывается ли сайт и каким маршрутом пойдёт (как на Android)."""
+        try:
+            host = netcheck.clean_site(value)
+        except ValueError:
+            QMessageBox.warning(self, "Happ Split", t("Не похоже на адрес сайта: {v}", v=value))
+            return
+        cfg = copy.deepcopy(self.cfg)
+        it = QListWidgetItem(t("{host}: проверяю…", host=host))
+        self.site_results.insertItem(0, it)
+        while self.site_results.count() > 10:
+            self.site_results.takeItem(self.site_results.count() - 1)
+        self.site_results.show()
+        self.site_in.clear()
+
+        def done(res):
+            if isinstance(res, Exception):
+                res = {"host": host, "ok": False, "error": str(res), "ips": [], "ms": None}
+            route, why, rule = netcheck.site_route(cfg, host, res.get("ips") or [])
+            text, tip = site_text(res, route, why, rule, self.backend.can_direct_apps)
+            try:
+                it.setText(text)
+                it.setToolTip(tip)
+                it.setForeground(QColor(W.COLORS.get("ok" if res.get("ok") else "bad", "#888")))
+            except RuntimeError:  # окно закрыто
+                pass
+        run_async(lambda: netcheck.probe_site(host), done)
 
     # --- трафик и процессы ---
     def traffic_page(self):
@@ -899,8 +974,26 @@ class MainWindow(QWidget):
         for r in self.rows:
             r.set_activity((act or {}).get(r.app["path"]) if act is not None else None)
 
+    def adopt_auto(self, a):
+        """Служба переключила профиль при смене сети: показать новые настройки."""
+        old, new = self.saved, self.load()
+        try:
+            self.backend.after_auto_switch(old, new)
+        except Exception:  # noqa: BLE001
+            pass
+        if not self.is_dirty() and not self.applying:
+            self.cfg = new
+            self.saved = copy.deepcopy(new)
+            self.fill_all()
+        self.show_footer(auto_note(a))
+
     def show_status(self):
         s = self.status_data
+        a = auto_switched(self.prev_status, s)
+        if s:
+            self.prev_status = s
+        if a:
+            self.adopt_auto(a)
         self.st_dot.set_pulsing(False)
         if not s:
             kind, color, title, sub = "status-off", W.COLORS["faint"], t("Состояние неизвестно"), \
@@ -945,11 +1038,149 @@ class MainWindow(QWidget):
     def show_settings(self):
         Settings(self).exec()
 
+    def show_leaks(self):
+        LeakDialog(self).exec()
+
     def closeEvent(self, e):
         if self.apply_timer.isActive():  # не потерять последние правки
             self.apply_timer.stop()
             self.do_apply()
         super().closeEvent(e)
+
+
+def site_text(res, route, why, rule, can_direct=True):
+    """Строка результата проверки сайта и подсказка к ней."""
+    host = res["host"]
+    if res.get("ok"):
+        head = t("✓ {host}: открывается, {ms} мс", host=host, ms=res.get("ms") or 0)
+    else:
+        head = t("✕ {host}: не открывается ({why})", host=host, why=t(res.get("error") or "нет ответа"))
+    way = t("через VPN") if route == "vpn" else t("напрямую")
+    if why == "host":
+        where = t("{way}, правило «{rule}» в «Сайты и IP»", way=way, rule=rule)
+    elif why == "vpn_host":
+        where = t("{way}, правило «{rule}» в «Сайты и IP»", way=way, rule=rule)
+    else:
+        where = t("{way} по режиму; программы со своим маршрутом — по нему", way=way)
+    tip = t("Адреса: {ips}", ips=", ".join(res.get("ips") or []) or "—")
+    if route == "vpn":
+        tip += "\n" + t("Сам Happ по своим правилам может пустить сайт напрямую (например, сайты вашей страны).")
+    return f"{head}\n{t('Маршрут')}: {where}", tip
+
+
+LEVEL_ROLE = {netcheck.OK: "pill-ok", netcheck.WARN: "pill-warn", netcheck.LEAK: "pill-bad", netcheck.UNKNOWN: "pill"}
+LEVEL_TEXT = {netcheck.OK: "Всё в порядке", netcheck.WARN: "Внимание", netcheck.LEAK: "Утечка",
+              netcheck.UNKNOWN: "Неизвестно"}
+
+
+def ip_verdict(ips):
+    """Итог «Проверить IP» для окна утечек -> (уровень, текст)."""
+    ok = [r for r in ips if r.get("ip")]
+    if not ok:
+        return netcheck.UNKNOWN, t("Внешний IP узнать не удалось.")
+    parts = [f"{t(r['route'])}: {r['ip']} {i18n.country(r.get('country'))}".strip() for r in ok]
+    vpn = [r for r in ok if netcheck.route_kind(r.get("route")) == "vpn"]
+    direct = [r for r in ok if netcheck.route_kind(r.get("route")) == "direct"]
+    if vpn and direct and vpn[0]["ip"] == direct[0]["ip"]:
+        return netcheck.LEAK, t("IP одинаковые: туннель Happ не работает или обход не настроен") + "\n" + \
+            "\n".join(parts)
+    return netcheck.OK, "\n".join(parts)
+
+
+class LeakDialog(QDialog):
+    """Проверка утечек одной кнопкой: IP, DNS, IPv6."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.report = None
+        self.setWindowTitle(t("Проверка утечек"))
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(W.label(t("Проверяет, не уходит ли что-то мимо VPN. Проверка идёт маршрутом остальных "
+                                "программ (по режиму)."), "muted", wrap=True))
+        self.rows = {}
+        for key, title in (("ip", "Внешний IP"), ("dns", "DNS"), ("ipv6", "IPv6")):
+            pill = W.label(t("Проверяю…"), "pill")
+            text = W.label("", wrap=True)
+            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            c = W.card()
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.addWidget(W.hbox(W.label(t(title), "h2"), None, pill))
+            cl.addWidget(text)
+            lay.addWidget(c)
+            self.rows[key] = (pill, text)
+        self.ext_b = W.button(t("Подробная проверка DNS…"), None,
+                              t("Узнать, какие DNS-серверы на самом деле видят ваши запросы. Обращается к стороннему "
+                                "сервису bash.ws (как dnsleaktest.com)."))
+        self.ext_b.clicked.connect(self.on_external)
+        self.ext_text = W.label("", wrap=True)
+        self.ext_text.hide()
+        lay.addWidget(self.ext_text)
+        self.again = W.button(t("Проверить снова"))
+        self.again.clicked.connect(self.start)
+        close = W.button(t("Готово"), "primary")
+        close.clicked.connect(self.accept)
+        lay.addWidget(W.hbox(self.ext_b, None, self.again, close))
+        self.start()
+
+    def set_row(self, key, level, text):
+        pill, lbl = self.rows[key]
+        pill.setText(t(LEVEL_TEXT[level]))
+        pill.setProperty("role", LEVEL_ROLE[level])
+        W.restyle(pill)
+        lbl.setText(text)
+        lbl.setMinimumHeight(lbl.heightForWidth(max(lbl.width(), 440)))
+        self.adjustSize()
+
+    def start(self):
+        self.again.setEnabled(False)
+        self.ext_b.setEnabled(False)
+        for key in self.rows:
+            pill, lbl = self.rows[key]
+            pill.setText(t("Проверяю…"))
+            pill.setProperty("role", "pill")
+            W.restyle(pill)
+            lbl.setText("")
+        be, cfg = self.win.backend, copy.deepcopy(self.win.cfg)
+        run_async(lambda: netcheck.leak_report(be.check_ip, lambda: be.dns_paths(cfg)), self.show_report)
+
+    def show_report(self, rep):
+        try:
+            self.again.setEnabled(True)
+            self.ext_b.setEnabled(True)
+        except RuntimeError:  # окно уже закрыто
+            return
+        if isinstance(rep, Exception):
+            for key in self.rows:
+                self.set_row(key, netcheck.UNKNOWN, t("Проверка не удалась: {e}", e=rep))
+            return
+        self.report = rep
+        self.set_row("ip", *ip_verdict(rep["ip"]))
+        for key in ("dns", "ipv6"):
+            lvl, txt, kw = rep[key]
+            if "country" in kw:
+                kw = dict(kw, country=i18n.country(kw["country"]) or "?")
+            self.set_row(key, lvl, t(txt, **kw) if kw else t(txt))
+
+    def on_external(self):
+        self.ext_b.setEnabled(False)
+        self.ext_text.setText(t("Спрашиваю bash.ws…"))
+        self.ext_text.show()
+        ips = (self.report or {}).get("ip") or []
+        mode = self.win.mode()
+
+        def done(res):
+            try:
+                self.ext_b.setEnabled(True)
+            except RuntimeError:
+                return
+            lvl, txt, kw = res if not isinstance(res, Exception) else (netcheck.UNKNOWN, str(res), {})
+            self.ext_text.setText(f"bash.ws · {t(LEVEL_TEXT[lvl])}: " + (t(txt, **kw) if kw else t(txt)))
+        run_async(lambda: netcheck.external_dns_report(ips, mode), done)
 
 
 # ---------- первое знакомство ----------
@@ -1100,6 +1331,8 @@ class Settings(QDialog):
         save.clicked.connect(self.on_save)
         delete.clicked.connect(self.on_delete)
         lay.addWidget(W.hbox(self.prof, load, save, delete, None))
+        if be.can_auto_profiles:
+            self.auto_section(lay)
 
         lay.addWidget(W.label(t("Файл настроек"), "h2"))
         lay.addWidget(W.label(t("Программы, сайты и профили одним файлом — чтобы перенести на другой компьютер, "
@@ -1113,6 +1346,102 @@ class Settings(QDialog):
         close.clicked.connect(self.accept)
         lay.addStretch(1)
         lay.addWidget(W.hbox(None, close))
+
+    # --- автопрофили ---
+    def auto_section(self, lay):
+        lay.addWidget(W.label(t("Профиль по сети"), "h2"))
+        about = W.label(t("Happ Split сам включит профиль, когда компьютер подключится к выбранной сети. "
+                          "Сеть узнаётся по роутеру. Ваши правки в той же сети не перетираются."), "muted", wrap=True)
+        about.setMinimumHeight(about.fontMetrics().lineSpacing() * 3 + 4)
+        lay.addWidget(about)
+        self.net = None
+        self.net_lbl = W.label(t("Текущая сеть: определяю…"), wrap=True)
+        lay.addWidget(self.net_lbl)
+        self.auto_list = QListWidget()
+        self.auto_list.setFixedHeight(64)
+        lay.addWidget(self.auto_list)
+        self.auto_prof = QComboBox()
+        self.auto_prof.setMinimumWidth(130)
+        self.bind_here = W.button(t("В этой сети"), None, t("Включать профиль в текущей сети"))
+        self.bind_here.clicked.connect(lambda: self.on_bind(here=True))
+        self.bind_other = W.button(t("В остальных сетях"), None, t("Включать профиль в сетях, которых нет в списке"))
+        self.bind_other.clicked.connect(lambda: self.on_bind(here=False))
+        unbind = W.button(t("Убрать"), "flat")
+        unbind.clicked.connect(self.on_unbind)
+        lay.addWidget(W.hbox(self.auto_prof, self.bind_here, self.bind_other, unbind, None))
+        self.fill_auto()
+
+        def got(net):
+            try:
+                self.net = None if isinstance(net, Exception) else net
+                self.net_lbl.setText(t("Текущая сеть: {net}", net=self.net_text(self.net)) if self.net else
+                                     t("Текущая сеть не определилась (нет роутера или нет связи)."))
+                self.fill_auto()
+            except RuntimeError:  # окно настроек уже закрыто
+                pass
+        run_async(self.win.backend.current_network, got)
+
+    @staticmethod
+    def net_text(net):
+        key = (net.get("key") or net.get("net") or "")[3:]
+        return f"«{net['label']}» ({t('роутер')} {key})" if net.get("label") else f"{t('роутер')} {key}"
+
+    def fill_auto(self):
+        auto = self.win.cfg.get("auto") or {}
+        self.auto_list.clear()
+        for r in auto.get("rules", []):
+            here = self.net and self.net.get("key") == r["net"]
+            it = QListWidgetItem(f"{self.net_text(r)} → {r['profile']}" + ("   ·   " + t("сейчас") if here else ""))
+            it.setData(Qt.UserRole, r["net"])
+            self.auto_list.addItem(it)
+        if auto.get("other"):
+            it = QListWidgetItem(f"{t('Остальные сети')} → {auto['other']['profile']}")
+            it.setData(Qt.UserRole, autoprofile.OTHER)
+            self.auto_list.addItem(it)
+        if not self.auto_list.count():
+            it = QListWidgetItem(t("Пока нет правил"))
+            it.setFlags(Qt.NoItemFlags)
+            self.auto_list.addItem(it)
+        cur = self.auto_prof.currentText()
+        self.auto_prof.clear()
+        names = self.win.backend.list_profiles()
+        self.auto_prof.addItems(names)
+        if cur in names:
+            self.auto_prof.setCurrentText(cur)
+        has = bool(names)
+        self.auto_prof.setPlaceholderText(t("сначала сохраните профиль") if not has else "")
+        self.bind_here.setEnabled(has and bool(self.net))
+        self.bind_other.setEnabled(has)
+
+    def on_bind(self, here):
+        name = self.auto_prof.currentText()
+        if not name or (here and not self.net):
+            return
+        be = self.win.backend
+        try:
+            prof = be.validate(autoprofile.strip(be.load_profile(name)))
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Happ Split", t("Профиль не загружен: {e}", e=e))
+            return
+        cfg = autoprofile.bind(self.win.cfg, self.net if here else None, name, prof)
+        if here:
+            # в этой сети профиль нужен уже сейчас
+            cfg = dict(prof, auto=cfg["auto"])
+            self.win.cfg = be.validate(cfg)
+            self.win.fill_all()
+        else:
+            self.win.cfg = be.validate(cfg)
+        self.win.changed()
+        self.fill_auto()
+
+    def on_unbind(self):
+        it = self.auto_list.currentItem()
+        key = it.data(Qt.UserRole) if it else None
+        if not key:
+            return
+        self.win.cfg = self.win.backend.validate(autoprofile.unbind(self.win.cfg, key))
+        self.win.changed()
+        self.fill_auto()
 
     def row(self, title, text, control):
         return W.hbox(W.vbox(W.label(title, "h2"), W.label(text, "muted", wrap=True), spacing=2), control, spacing=16)
@@ -1154,7 +1483,10 @@ class Settings(QDialog):
         if not name:
             return
         try:
-            self.win.cfg = self.win.backend.validate(self.win.backend.load_profile(name))
+            cfg = autoprofile.strip(self.win.backend.load_profile(name))
+            if self.win.cfg.get("auto"):
+                cfg["auto"] = self.win.cfg["auto"]  # правила автопрофилей не часть профиля
+            self.win.cfg = self.win.backend.validate(cfg)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Happ Split", t("Профиль не загружен: {e}", e=e))
             return
@@ -1165,10 +1497,16 @@ class Settings(QDialog):
         name, ok = QInputDialog.getText(self, t("Сохранить профиль"), t("Название:"), text=self.prof.currentText())
         if ok and name.strip():
             try:
-                self.win.backend.save_profile(name.strip(), self.win.cfg)
+                snap = autoprofile.strip(self.win.cfg)
+                self.win.backend.save_profile(name.strip(), snap)
+                self.win.cfg, changed = autoprofile.profile_saved(self.win.cfg, name.strip(), snap)
+                if changed:
+                    self.win.changed()
             except (OSError, ValueError) as e:
                 QMessageBox.warning(self, "Happ Split", str(e))
             self.fill_profiles()
+            if hasattr(self, "auto_list"):
+                self.fill_auto()
             self.prof.setCurrentText(name.strip())
 
     def on_delete(self):
@@ -1179,7 +1517,12 @@ class Settings(QDialog):
                 self.win.backend.delete_profile(name)
             except OSError as e:
                 QMessageBox.warning(self, "Happ Split", str(e))
+            self.win.cfg, changed = autoprofile.profile_deleted(self.win.cfg, name)
+            if changed:
+                self.win.changed()
             self.fill_profiles()
+            if hasattr(self, "auto_list"):
+                self.fill_auto()
 
     def on_export(self):
         path, _ = QFileDialog.getSaveFileName(self, t("Экспорт…"), "happsplit" + transfer.EXT,
@@ -1195,7 +1538,7 @@ class Settings(QDialog):
                 profiles[name] = be.load_profile(name)
             except (OSError, ValueError):
                 pass
-        bundle = transfer.build(self.win.cfg, profiles, self.win.prefs.data, be.platform, VERSION)
+        bundle = transfer.build(autoprofile.strip(self.win.cfg), profiles, self.win.prefs.data, be.platform, VERSION)
         try:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(transfer.dump(bundle))
@@ -1226,7 +1569,10 @@ class Settings(QDialog):
         dlg = ImportDialog(self, bundle, report)
         if ask and not dlg.exec():
             return None
-        self.win.cfg = be.validate(transfer.merge(self.win.cfg, cfg, dlg.replace.isChecked()))
+        merged = transfer.merge(autoprofile.strip(self.win.cfg), cfg, dlg.replace.isChecked())
+        if self.win.cfg.get("auto"):
+            merged["auto"] = self.win.cfg["auto"]  # правила сетей этого компьютера остаются
+        self.win.cfg = be.validate(merged)
         if dlg.profiles.isChecked():
             have = set(be.list_profiles())
             for name, pcfg in bundle["profiles"].items():

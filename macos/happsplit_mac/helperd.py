@@ -29,6 +29,7 @@ from . import config as C
 from . import singbox as B
 
 CHECK_EVERY = 3        # с. проверка Happ и sing-box
+AUTO_EVERY = 10        # с. проверка сети для автопрофилей
 TRAFFIC_EVERY = 10     # с. точка графика
 HISTORY = 3600         # с. сколько хранить график
 CLASH_PORT = 9095
@@ -163,6 +164,33 @@ def primary_interface():
     return m.group(1) if m else None
 
 
+def current_network():
+    """Сеть по роутеру: {"key": "gw:<MAC шлюза>", "label": имя Wi-Fi или интерфейс} или None."""
+    out = _scutil("show State:/Network/Global/IPv4")
+    iface = re.search(r"PrimaryInterface\s*:\s*(\S+)", out)
+    router = re.search(r"Router\s*:\s*([0-9.]+)", out)
+    if not iface or not router:
+        return None
+    iface, gw = iface.group(1), router.group(1)
+    mac = C.AP.mac_from_arp(run(["arp", "-n", gw], timeout=5))
+    if not mac:  # шлюза нет в кэше ARP: пакет на него заставит систему спросить его MAC
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"", (gw, 9))
+        except OSError:
+            pass
+        time.sleep(0.4)
+        mac = C.AP.mac_from_arp(run(["arp", "-n", gw], timeout=5))
+    key = C.AP.net_key(mac)
+    if not key:
+        return None
+    label = C.AP.ssid_from_summary(run(["ipconfig", "getsummary", iface], timeout=5))
+    if not label:
+        m = re.search(r"Current Wi-Fi Network:\s*(.+)", run(["networksetup", "-getairportnetwork", iface], timeout=5))
+        label = m.group(1).strip() if m else iface
+    return {"key": key, "label": label}
+
+
 def _scutil(cmd):
     try:
         return subprocess.run(["scutil"], input=cmd + "\n", capture_output=True, text=True, timeout=5).stdout
@@ -224,6 +252,7 @@ class Helper:
         self.acc_since = time.time()
         self.conns = []           # последние соединения из clash API
         self.stop = threading.Event()
+        self.auto_checked = 0
 
     # --- sing-box ---
     def _start(self, happ_up, port):
@@ -317,8 +346,29 @@ class Helper:
             self.acc = {"vpn": 0, "direct": 0}
             self.acc_since = now
 
+    def auto_step(self):
+        """Автопрофиль при смене сети (раз в AUTO_EVERY с)."""
+        if not self.cfg.get("auto") or not self.cfg["enabled"] or time.time() - self.auto_checked < AUTO_EVERY:
+            return
+        self.auto_checked = time.time()
+        net = current_network()
+        path = os.path.join(self.data, "auto.json")
+        with self.lock:
+            state, new = C.AP.decide(self.cfg, net, C.load_json(path, {}) or {})
+            if state is not None:
+                state.update(time=int(time.time()), switched=new is not None)
+                C.save_json(path, state)
+            if new is not None:
+                self.cfg = C.validate(new)
+                C.save_json(os.path.join(self.data, "config.json"), self.cfg)
+                log(f"сеть «{C.AP.describe(net)}»: профиль «{state['profile']}»")
+
     def loop(self):
         while not self.stop.is_set():
+            try:
+                self.auto_step()
+            except Exception as e:  # noqa: BLE001
+                log(f"автопрофиль: {e!r}")
             try:
                 self.tick()
             except Exception as e:  # noqa: BLE001 — служба не должна падать
@@ -343,7 +393,8 @@ class Helper:
             warns.append("sing-box не запустился: " + self.last_error)
         return {"enabled": self.cfg["enabled"], "tun_up": port is not None,
                 "rules_active": bool(self.proc and self.proc.poll() is None),
-                "socks_port": port, "wan": primary_interface(), "ks_blocked": None, "warnings": warns}
+                "socks_port": port, "wan": primary_interface(), "ks_blocked": None, "warnings": warns,
+                "auto": C.load_json(os.path.join(self.data, "auto.json"), None) if self.cfg.get("auto") else None}
 
     def activity(self, paths):
         out = {p: {"running": False, "conns": 0} for p in paths}
@@ -380,6 +431,8 @@ class Helper:
             return {"ok": True, "msg": "Правила выключены."}
         if cmd == "status":
             return {"ok": True, "status": self.status()}
+        if cmd == "network":
+            return {"ok": True, "network": current_network()}
         if cmd == "traffic":
             return {"ok": True, "traffic": self.history}
         if cmd == "activity":

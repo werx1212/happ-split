@@ -54,6 +54,14 @@ def _focused_pid():
         return None
     wid = F.xprop_window(_out(["xprop", "-root", "-notype", "_NET_ACTIVE_WINDOW"]))
     return F.xprop_pid(_out(["xprop", "-id", wid, "-notype", "_NET_WM_PID"])) if wid else None
+def _route_dev(ip):
+    """Через какой интерфейс система отправит пакет на адрес (без меток Happ Split)."""
+    try:
+        r = subprocess.run(["ip", "-j", "-6" if ":" in ip else "-4", "route", "get", ip],
+                           capture_output=True, text=True, timeout=5)
+        return (json.loads(r.stdout or "[]") or [{}])[0].get("dev")
+    except (OSError, ValueError, subprocess.SubprocessError, IndexError):
+        return None
 
 
 class LinuxBackend(Backend):
@@ -64,6 +72,7 @@ class LinuxBackend(Backend):
     can_processes = True
     can_remember_password = True
     can_focus_route = True
+    can_auto_profiles = True
     exe_filter = "Все файлы (*)"
 
     def __init__(self):
@@ -121,9 +130,50 @@ class LinuxBackend(Backend):
             comm = None
         route, app = F.route_for(cfg, key, sl)
         return {"route": route, "name": F.display_name(key, app, comm)}
+    def after_auto_switch(self, old_cfg, new_cfg):
+        common.sync_desktop_entries(old_cfg, new_cfg)  # ярлыки Flatpak, Snap и AppImage
+
+    def current_network(self):
+        try:
+            return json.loads(common.run_helper("network", timeout=15).stdout or "null")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return None
 
     def check_ip(self):
         return common.check_ip() or []
+
+    def dns_paths(self, cfg):
+        from happsplit_ui import netcheck as N
+        st = common.get_status() or {}
+        cfg = helper.validate(cfg)
+        on = bool(st.get("enabled") and st.get("rules_active") and st.get("tun_up"))
+        try:
+            with open("/etc/resolv.conf") as f:
+                conf = N.parse_resolv_conf(f.read())
+        except OSError:
+            conf = []
+        stub = bool(conf) and all(a.startswith("127.0.0.5") for a in conf)  # systemd-resolved
+        if on and stub and cfg["dns_vpn"]:
+            # запросы systemd-resolved правило nft переправляет на DNS_SERVER через туннель
+            return {"servers": [], "redirect": helper.DNS_SERVER}
+        servers = []
+        if stub:
+            try:
+                r = subprocess.run(["resolvectl", "dns"], capture_output=True, text=True, timeout=5)
+                servers = N.parse_resolvectl(r.stdout)
+            except (OSError, subprocess.SubprocessError):
+                return None
+        else:
+            servers = [("", a) for a in conf]
+        out = []
+        for iface, ip in servers:
+            if N.is_private(ip) or (st.get("enabled") and cfg["mode"] == "direct"):
+                tunnel = False  # роутер и «всё напрямую» — мимо туннеля
+            else:
+                dev = _route_dev(ip) if st.get("tun_up") else ""
+                tunnel = None if dev is None else dev == cfg["tun"]
+            out.append({"ip": ip, "iface": iface, "tunnel": tunnel})
+        return {"servers": out, "redirect": None}
 
     # --- обновления ---
     # пакет .rpm или из AUR обновляет менеджер пакетов (dnf, pacman), а не сама программа

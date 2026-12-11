@@ -2,6 +2,7 @@
 import hashlib
 import ipaddress
 import json
+import re
 
 FW_GROUP = "HappSplit"
 PRIVATE4 = ["10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
@@ -128,3 +129,29 @@ def pick_network(routes, adapters, tun_alias=""):
             break
     tun_name = next((a.get("Name") for a in adapters if a["ifIndex"] == tun), None)
     return {"tun": tun, "tun_alias": tun_name, "phys": phys}
+
+
+def dns_paths(rows, tun_alias, cfg, tun_up):
+    """Куда Windows шлёт запросы DNS. rows: [{InterfaceAlias, ServerAddresses}] из Get-DnsClientServerAddress.
+
+    Windows спрашивает DNS-серверы всех подключённых адаптеров (smart multi-homed name resolution),
+    поэтому сервер на Wi-Fi или Ethernet — утечка, даже если у туннеля свой DNS. В режиме «Всё напрямую»
+    (драйвер) и запросы к DNS туннеля уходят мимо VPN.
+    -> {"servers": [{ip, iface, tunnel}], "redirect": None}"""
+    direct_all = cfg.get("enabled") and cfg.get("mode") == "direct"
+    out, seen = [], set()
+    for r in rows:
+        alias = r.get("InterfaceAlias") or ""
+        if re.match(r"(?i)loopback", alias):
+            continue
+        addrs = r.get("ServerAddresses") or []
+        if isinstance(addrs, str):
+            addrs = [addrs]
+        for ip in addrs:
+            ip = str(ip).split("%")[0]
+            if not ip or (alias, ip) in seen or ip.startswith("fec0:0:0:ffff::"):  # заглушки site-local IPv6
+                continue
+            seen.add((alias, ip))
+            on_tun = bool(tun_up and tun_alias and alias == tun_alias)
+            out.append({"ip": ip, "iface": alias, "tunnel": on_tun and not direct_all})
+    return {"servers": out, "redirect": None}

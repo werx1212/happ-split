@@ -18,6 +18,7 @@ class Backend:
     remember_password = False
     can_update = False          # умеет ставить обновления сама (см. updater.py)
     can_focus_route = False     # значок трея показывает маршрут активного окна (см. focus.py)
+    can_auto_profiles = False   # автопрофили по сети (переключает служба, см. autoprofile.py)
     exe_filter = "Программы (*)"
 
     def load_cfg(self):
@@ -43,6 +44,16 @@ class Backend:
 
     def focused_app(self, cfg):
         """Активное окно (блокирующий, быстрый). -> {"route": "vpn" | "direct", "name"} или None (не узнать)."""
+    def current_network(self):
+        """Текущая сеть для автопрофилей (блокирующий). -> {"key", "label"} или None."""
+        return None
+
+    def after_auto_switch(self, old_cfg, new_cfg):
+        """Служба сама включила другой профиль: доделать то, что делается от имени пользователя."""
+
+    def dns_paths(self, cfg):
+        """Куда система шлёт запросы DNS и идут ли они через туннель (блокирующий, без сторонних сервисов).
+        -> {"servers": [{ip, iface, tunnel: True/False/None}], "redirect": адрес или None} или None."""
         return None
 
     def menu_apps(self):

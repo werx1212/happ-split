@@ -131,5 +131,48 @@ class HelperTest(unittest.TestCase):
         a = cfg["apps"][0]
         self.assertEqual((a["route"], a["killswitch"], a["require_vpn"]), ("vpn", True, True))
 
+class AutoProfileTest(unittest.TestCase):
+    """Автопрофили: служба (refresh от root) при смене сети включает профиль сети."""
+    HOME = "gw:aa:bb:cc:00:11:22"
+
+    def cfg(self):
+        home = {"mode": "direct", "hosts": ["bank.ru"]}
+        return h.validate({"mode": "vpn", "auto": {"rules": [{"net": self.HOME, "label": "Дом", "profile": "Дом",
+                                                              "cfg": home}]}})
+
+    def test_validate(self):
+        cfg = self.cfg()
+        self.assertEqual(cfg["auto"]["rules"][0]["cfg"]["hosts"], ["bank.ru"])
+        self.assertEqual(cfg["auto"]["rules"][0]["cfg"]["tun"], "happ-xray")  # копия профиля проверена
+        self.assertNotIn("auto", h.validate({}))
+        with self.assertRaises(ValueError):
+            h.validate({"auto": {"rules": [{"net": self.HOME, "profile": "x", "cfg": {"hosts": ["bad host"]}}]}})
+
+    def test_refresh_switches_once(self):
+        import tempfile
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        cfg_path = os.path.join(d, "config.json")
+        h.save_json(cfg_path, self.cfg())
+        net = {"key": self.HOME, "label": "Дом", "iface": "wlan0"}
+        applied = []
+        with mock.patch.object(h, "CFG", cfg_path), mock.patch.object(h, "STATE", d), \
+                mock.patch.object(h, "AUTO_STATE", os.path.join(d, "auto.json")), \
+                mock.patch.object(h, "need_root"), mock.patch.object(h, "current_network", return_value=net), \
+                mock.patch.object(h, "apply", side_effect=lambda p: applied.append(h.load_json(p))):
+            h.refresh()
+            self.assertEqual(len(applied), 1)
+            self.assertEqual((applied[0]["mode"], applied[0]["auto"]), ("direct", self.cfg()["auto"]))
+            st = h.load_json(os.path.join(d, "auto.json"))
+            self.assertEqual((st["net"], st["profile"], st["switched"]), (self.HOME, "Дом", True))
+            # та же сеть: правки пользователя не перетираются (правила применяются как есть)
+            with mock.patch.object(h, "nft_apply") as nft, mock.patch.object(h, "detect_wan", return_value=(None, None)), \
+                    mock.patch.object(h, "sync_cgroups"), mock.patch.object(h, "routing_off"), \
+                    mock.patch.object(h, "resolve_hosts", return_value=[]):
+                h.refresh(offline=True)
+            self.assertEqual(len(applied), 1)
+            nft.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

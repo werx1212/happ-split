@@ -10,6 +10,16 @@ import posixpath
 import re
 import tempfile
 
+try:
+    from happsplit_ui import autoprofile as AP
+except ImportError:  # из исходников: общий код окна лежит в ../../ui
+    import sys as _sys
+    _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ui"))
+    try:
+        from happsplit_ui import autoprofile as AP
+    except ImportError:  # сборка без общего кода (не должно быть): автопрофили просто не работают
+        AP = None
+
 # куда ставит install-helper.sh (только root может туда писать)
 DATA = "/Library/Application Support/HappSplit"
 CFG = os.path.join(DATA, "config.json")
@@ -130,6 +140,9 @@ def validate(cfg):
         if h not in vpn_hosts and h not in hosts:
             vpn_hosts.append(h)
     out["vpn_hosts"] = vpn_hosts
+    auto = AP.clean(cfg.get("auto"), validate) if AP else None
+    if auto:
+        out["auto"] = auto
     return out
 
 

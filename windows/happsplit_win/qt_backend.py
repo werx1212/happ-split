@@ -41,6 +41,7 @@ class WindowsBackend(Backend):
     can_vpn_hosts = HAS_DRIVER  # без драйвера напрямую ничего не идёт — «через VPN» и так всё
     can_profiles = True
     can_focus_route = True
+    can_auto_profiles = True
     exe_filter = "Программы (*.exe)"
 
     can_update = getattr(sys, "frozen", False)  # из исходников обновлять нечего
@@ -97,7 +98,10 @@ class WindowsBackend(Backend):
             warns.append("Фоновая задача HappSplit давно не обновляла состояние — нажмите «Применить».")
         phys = st.get("phys") or {}
         return {"tun_up": st.get("tun_up"), "enabled": st.get("enabled", True), "rules_active": True,
-                "wan": phys.get("alias"), "ks_blocked": None, "warnings": warns}
+                "wan": phys.get("alias"), "ks_blocked": None, "warnings": warns, "auto": st.get("auto")}
+
+    def current_network(self):
+        return S.current_network((C.load_json(C.STATUS, {}) or {}).get("phys"))
 
     def check_ip(self):
         st = C.load_json(C.STATUS, {})
@@ -113,6 +117,14 @@ class WindowsBackend(Backend):
             return None
         route, app = F.route_for(cfg, path, windows=True)
         return {"route": route, "name": F.display_name(path, app)}
+    def dns_paths(self, cfg):
+        from . import plan as P
+        st = C.load_json(C.STATUS, {})
+        rows = S.ps_json("Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up' | "
+                         "ForEach-Object { Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex "
+                         "-ErrorAction SilentlyContinue } | Where-Object { $_.ServerAddresses } | "
+                         "Select-Object InterfaceAlias, ServerAddresses | ConvertTo-Json -Compress")
+        return P.dns_paths(rows, st.get("tun"), C.validate(cfg), bool(st.get("tun_up")))
 
     # --- программы из меню «Пуск» ---
     def _scan(self):
