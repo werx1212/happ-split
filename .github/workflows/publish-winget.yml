@@ -1,0 +1,41 @@
+name: publish-winget (вручную)
+
+# Повторная отправка манифестов winget для уже вышедшего релиза: Actions → этот workflow → Run.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег релиза, например v1.6.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Манифесты из SHA256SUMS релиза
+        shell: bash
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "неверный тег: $TAG"; exit 1; }
+          mkdir rel && gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -D rel
+          python packaging/make_manifests.py "${TAG#v}" rel manifests
+      - name: Предложить манифесты в microsoft/winget-pkgs
+        shell: pwsh
+        run: |
+          if (-not $env:WINGET_TOKEN) { Write-Error "нет секрета WINGET_TOKEN"; exit 1 }
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          $ver = "$env:TAG".TrimStart("v")
+          Get-ChildItem manifests/winget -Recurse -Directory | Where-Object Name -eq $ver | ForEach-Object {
+            ./wingetcreate.exe submit --token $env:WINGET_TOKEN $_.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
