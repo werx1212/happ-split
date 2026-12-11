@@ -31,10 +31,12 @@ The same Qt window on Linux and Windows:
 - Changes apply automatically. On Linux the password is asked every time unless
   *Settings → Remember password* is on (5 minutes).
 - Search, compact list, drag-and-drop of shortcuts and `.exe`/`.desktop` files, light/dark/system theme,
-  Russian and English, profiles, import/export, tray icon with notifications.
+  Russian and English, profiles, tray icon with notifications.
 - **Updates**: every 6 hours the app checks the latest GitHub release and offers *Update*; it downloads its
   own file (.deb/archive, .exe or .dmg), checks the author's Ed25519 signature (`SHA256SUMS.txt.sig`) and
   installs it after asking for the admin password. On macOS the updated app is not quarantined by Gatekeeper.
+- **Move settings in one file** (*Settings → Export/Import*, `.happsplit`): apps, sites and profiles. Works between
+  Linux, Windows and macOS — apps are matched by name among installed ones.
 
 ## License
 

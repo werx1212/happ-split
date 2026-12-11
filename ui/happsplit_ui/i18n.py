@@ -222,6 +222,26 @@ EN = {
     "Удалить профиль «{name}»?": "Delete profile “{name}”?",
     "Профиль не загружен: {e}": "Profile not loaded: {e}",
     "Файл не подходит: {e}": "Unsupported file: {e}",
+    "Программы, сайты и профили одним файлом — чтобы перенести на другой компьютер, в том числе с Linux на Windows "
+    "или Mac.": "Apps, sites and profiles in one file — to move them to another computer, even from Linux to Windows "
+                "or Mac.",
+    "Настройки Happ Split (*{ext})": "Happ Split settings (*{ext})",
+    "Настройки Happ Split (*{ext} *.json)": "Happ Split settings (*{ext} *.json)",
+    "Настройки сохранены в файл:\n{path}\n\nПеренесите его на другой компьютер и нажмите там «Импорт…».":
+        "Settings saved to:\n{path}\n\nCopy it to the other computer and press “Import…” there.",
+    "Импорт настроек": "Import settings",
+    "Файл с компьютера: {src}": "Exported on: {src}",
+    "Программ: {n} из {total}": "Apps: {n} of {total}",
+    "Сайтов напрямую: {n}, через VPN: {m}": "Sites direct: {n}, via VPN: {m}",
+    "Файл с другой системы: программы найдены по названию среди установленных.":
+        "The file is from another system: apps were matched by name among installed ones.",
+    "Не найдены здесь: {names}": "Not found here: {names}",
+    "Пропущены адреса: {names}": "Skipped addresses: {names}",
+    "Заменить текущие настройки": "Replace current settings",
+    "Добавить к текущим": "Add to current",
+    "Профили из файла ({n})": "Profiles from the file ({n})",
+    "Тема и язык окна": "Window theme and language",
+    "Импортировать": "Import",
     # шаблоны
     "Шаблоны": "Presets",
     "Отметьте нужные наборы — программы и сайты добавятся в список. Потом их можно поменять.":

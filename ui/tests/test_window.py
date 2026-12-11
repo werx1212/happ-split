@@ -1,4 +1,5 @@
 """Окно на поддельном backend: заполнение, правки, «грязное» состояние, темы, диалоги."""
+import json
 import os
 import sys
 import tempfile
@@ -171,6 +172,28 @@ class WindowTest(unittest.TestCase):
         while time.time() < end:
             QCoreApplication.processEvents()
         self.assertEqual(sw.pos(), before)
+
+    def test_export_import(self):
+        from unittest import mock
+        from happsplit_ui import transfer
+        w = self.w
+        w.cfg["vpn_hosts"] = ["youtube.com"]
+        self.be.save_profile("Дом", {"mode": "direct", "apps": [], "hosts": ["a.ru"]})
+        path = os.path.join(os.environ["HOME"], "out")
+        st = window.Settings(w)
+        with mock.patch.object(window.QFileDialog, "getSaveFileName", return_value=(path, "")), \
+                mock.patch.object(window.QMessageBox, "information"):
+            st.on_export()
+        with open(path + transfer.EXT, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual((data["platform"], list(data["profiles"])), ("test", ["Дом"]))
+        w.cfg = self.be.validate({})
+        w.fill_all()
+        rep = st.import_file(path + transfer.EXT, ask=False)
+        self.assertEqual(rep["apps"], 1)
+        self.assertEqual((w.cfg["apps"][0]["path"], w.cfg["vpn_hosts"]), ("/a", ["youtube.com"]))
+        self.assertIn("Дом (2)", self.be.list_profiles())  # свой профиль не затёрт
+        self.assertTrue(w.is_dirty())
 
     def test_tray(self):
         from happsplit_ui import tray
