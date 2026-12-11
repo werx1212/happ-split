@@ -90,11 +90,14 @@ jobs:
       - name: Зависимости
         run: pip install -r windows/requirements.txt PySide6-Essentials
       - name: PyInstaller со своим загрузчиком (готовый загрузчик антивирусы часто считают вредоносным)
-        env:
-          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        shell: bash
         run: |
-          pip install --no-binary pyinstaller pyinstaller
-          python -c "import PyInstaller, os; print(PyInstaller.__version__, os.listdir(os.path.join(os.path.dirname(PyInstaller.__file__), 'bootloader', 'Windows-64bit-intel')))"
+          PYI=6.22.3
+          git clone -q --depth 1 --branch "v$PYI" https://github.com/pyinstaller/pyinstaller.git /c/pyi
+          rm -f /c/pyi/PyInstaller/bootloader/Windows-64bit-intel/*.exe
+          (cd /c/pyi/bootloader && python ./waf all --target-arch=64bit)
+          ls -la /c/pyi/PyInstaller/bootloader/Windows-64bit-intel/
+          pip install /c/pyi
       - name: Тесты логики
         working-directory: windows
         run: python -m unittest discover -s tests -v
