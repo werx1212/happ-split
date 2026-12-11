@@ -54,6 +54,7 @@ class FocusTest(unittest.TestCase):
         for f in (None, "vpn", "direct"):
             self.assertFalse(logo.tray_pixmap(32, "ok", f).isNull())
         self.assertNotEqual(logo.tray_pixmap(32, "ok", "vpn").toImage(), logo.tray_pixmap(32, "ok", "direct").toImage())
+        self.assertEqual(logo.tray_pixmap(32, "ok", "vpn").toImage(), logo.tray_pixmap(32, "ok").toImage())
         self.assertTrue(tray.focus_wanted({}, {"enabled": True, "tun_up": True}))
         self.assertFalse(tray.focus_wanted({"tray_focus": False}, {"enabled": True, "tun_up": True}))
         self.assertFalse(tray.focus_wanted({}, {"enabled": True, "tun_up": False}))
