@@ -44,7 +44,9 @@ class WindowsBackend(Backend):
     can_auto_profiles = True
     exe_filter = "Программы (*.exe)"
 
-    can_update = getattr(sys, "frozen", False)  # из исходников обновлять нечего
+    # из исходников обновлять нечего; сборку из winget (рядом лежит метка packaged) обновляет winget
+    can_update = getattr(sys, "frozen", False) and \
+        not os.path.exists(os.path.join(os.path.dirname(sys.executable), "packaged"))
 
     def update_asset(self, version, names):
         name = "HappSplit-Full.exe" if HAS_DRIVER else "HappSplit-Lite.exe"

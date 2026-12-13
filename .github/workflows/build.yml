@@ -88,7 +88,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Зависимости
-        run: pip install -r windows/requirements.txt pyinstaller PySide6-Essentials
+        run: pip install -r windows/requirements.txt PySide6-Essentials
+      - name: PyInstaller со своим загрузчиком (готовый загрузчик антивирусы часто считают вредоносным)
+        shell: bash
+        run: |
+          PYI=6.22.3
+          git clone -q --depth 1 --branch "v$PYI" https://github.com/pyinstaller/pyinstaller.git /c/pyi
+          rm -f /c/pyi/PyInstaller/bootloader/Windows-64bit-intel/*.exe
+          (cd /c/pyi/bootloader && python ./waf all --target-arch=64bit)
+          ls -la /c/pyi/PyInstaller/bootloader/Windows-64bit-intel/
+          pip install /c/pyi
       - name: Тесты логики
         working-directory: windows
         run: python -m unittest discover -s tests -v
@@ -110,15 +119,29 @@ jobs:
         run: .github/stamp-version.sh
       - name: Сборка HappSplit-Lite.exe (без драйвера) и HappSplit-Full.exe (с WinDivert)
         working-directory: windows
+        shell: bash
         run: |
-          pyinstaller --onefile --noconsole --uac-admin --name HappSplit-Lite --paths ../ui --icon happsplit.ico --exclude-module pydivert --add-binary "dist/HappSplit-Launch.exe;." happsplit.py
-          pyinstaller --onefile --noconsole --uac-admin --name HappSplit-Full --paths ../ui --icon happsplit.ico --collect-all pydivert --add-binary "dist/HappSplit-Launch.exe;." happsplit.py
+          VER=$(python -c "import sys; sys.path.insert(0, '../ui'); from happsplit_ui.version import VERSION; print(VERSION)")
+          for v in Lite Full; do
+            python version_info.py "$VER" "$v" > "ver-$v.txt"
+            [ "$v" = Full ] && DRV="--collect-all pydivert" || DRV="--exclude-module pydivert"
+            COMMON="--noconsole --uac-admin --name HappSplit-$v --paths ../ui --icon happsplit.ico --version-file ver-$v.txt $DRV --add-binary dist/HappSplit-Launch.exe;."
+            # один файл — для Releases и автообновления
+            pyinstaller --onefile $COMMON happsplit.py
+            # папка в .zip — для winget (такие сборки антивирусы трогают реже; обновляет их winget)
+            pyinstaller --onedir --distpath dist-dir --workpath build-dir $COMMON happsplit.py
+            echo winget > "dist-dir/HappSplit-$v/packaged"
+            (cd dist-dir && 7z a -tzip -bso0 "../dist/HappSplit-$v-win64.zip" "HappSplit-$v")
+          done
+          ls -la dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             windows/dist/HappSplit-Lite.exe
             windows/dist/HappSplit-Full.exe
+            windows/dist/HappSplit-Lite-win64.zip
+            windows/dist/HappSplit-Full-win64.zip
 
   android:
     runs-on: ubuntu-latest
